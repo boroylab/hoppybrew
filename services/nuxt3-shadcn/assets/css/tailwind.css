@@ -1,0 +1,400 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * "Cellar": every colour of the app, by what it means.
+ * docs/colours.md explains the names; test/theme/ checks the contrasts and
+ * that no page picks a raw Tailwind colour instead.
+ *
+ * Each meaning has up to three values: the plain one (a dot, a line, a solid
+ * label, a tint such as `bg-warn/10`), `-foreground` (the label on a solid
+ * fill) and `-text` (words in that colour: `text-warn` reads it, see
+ * tailwind.config.js). `-text` reaches 4.5:1 on every surface and on a 15%
+ * tint of its own colour.
+ */
+@layer base {
+  :root {
+    /* Surfaces, from the page up. */
+    --background: 208 60% 95.1%; /* #ebf3fa */
+    --card: 0 0% 100%; /* #ffffff */
+    --popover: 0 0% 100%; /* #ffffff */
+    --muted: 210 52.4% 91.8%; /* #dfeaf5 */
+    --secondary: 210 52.4% 91.8%; /* #dfeaf5 */
+    --accent: 210 57.1% 89%; /* #d3e3f3 */
+
+    /* Text on them. */
+    --foreground: 211.2 47.2% 10.4%; /* #0e1a27 */
+    --card-foreground: 211.2 47.2% 10.4%; /* #0e1a27 */
+    --popover-foreground: 211.2 47.2% 10.4%; /* #0e1a27 */
+    --secondary-foreground: 211.2 47.2% 10.4%; /* #0e1a27 */
+    --accent-foreground: 211.2 47.2% 10.4%; /* #0e1a27 */
+    --muted-foreground: 210 22.1% 33.7%; /* #435669 */
+
+    /* Lines. `--input` is the edge of a field, at 3:1 on a card (WCAG 1.4.11);
+       `--border` only divides. */
+    --border: 209.1 41.2% 83.3%; /* #c3d5e6 */
+    --input: 210 19% 52.5%; /* #6f869d */
+
+    /* Pils: what you press. `-text` is for words and icons in this colour,
+       `-line` for edges and focus rings. */
+    --primary: 43.7 100% 56.1%; /* #ffc21f */
+    --primary-foreground: 43.8 100% 5.1%; /* #1a1300 */
+    --primary-text: 41.8 100% 25.9%; /* #845c00 */
+    --primary-line: 41.8 100% 32.9%; /* #a87500 */
+    --ring: 41.8 100% 32.9%; /* #a87500 */
+
+    /* IPA: where you are (the open page in the menu). */
+    --here: 31.5 89.4% 52%; /* #f28a17 */
+    --here-text: 30.2 87.6% 31.6%; /* #97510a */
+
+    /* The fill of a destructive button, under a white label. Its text
+       colour is the one of `bad`. */
+    --destructive: 3.2 71.6% 41.4%; /* #b5261e */
+    --destructive-foreground: 0 0% 100%; /* #ffffff */
+    --destructive-text: 3.3 68.3% 37.1%; /* #9f251e */
+
+    /* Signals. Always with a word or an icon. */
+    --good: 135.3 60.3% 30.6%; /* #1f7d37 */
+    --good-foreground: 0 0% 100%; /* #ffffff */
+    --good-text: 134.8 60.3% 27.6%; /* #1c7131 */
+    --warn: 21.6 87.8% 38.4%; /* #b84a0c */
+    --warn-foreground: 0 0% 100%; /* #ffffff */
+    --warn-text: 20.9 86.8% 35.7%; /* #aa430c */
+    --bad: 3.2 71.6% 41.4%; /* #b5261e */
+    --bad-foreground: 0 0% 100%; /* #ffffff */
+    --bad-text: 3.3 68.3% 37.1%; /* #9f251e */
+    --neutral: 210 20.2% 40.8%; /* #53687d */
+    --neutral-foreground: 0 0% 100%; /* #ffffff */
+    --neutral-text: 208.5 19.8% 39.6%; /* #516679 */
+
+    /* The stages of a batch. */
+    --stage-planning: 217.8 71.1% 38%; /* #1c4fa6 */
+    --stage-planning-foreground: 0 0% 100%; /* #ffffff */
+    --stage-planning-text: 217.8 71.1% 38%; /* #1c4fa6 */
+    --stage-brewing: 22.6 92.1% 39.6%; /* #c24e08 */
+    --stage-brewing-foreground: 0 0% 100%; /* #ffffff */
+    --stage-brewing-text: 21.5 91% 34.9%; /* #aa4208 */
+    --stage-fermenting: 274.6 79.7% 51.8%; /* #9322e6 */
+    --stage-fermenting-foreground: 0 0% 100%; /* #ffffff */
+    --stage-fermenting-text: 274.5 80.2% 50.6%; /* #901ce6 */
+    --stage-conditioning: 185.3 88% 32.5%; /* #0a8f9c */
+    --stage-conditioning-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --stage-conditioning-text: 187 84.8% 25.9%; /* #0a6d7a */
+    --stage-packaging: 38.4 63.4% 30%; /* #7d5a1c */
+    --stage-packaging-foreground: 0 0% 100%; /* #ffffff */
+    --stage-packaging-text: 38.4 63.4% 30%; /* #7d5a1c */
+    --stage-complete: 109.7 64.4% 17.6%; /* #1a4a10 */
+    --stage-complete-foreground: 0 0% 100%; /* #ffffff */
+    --stage-complete-text: 109.7 64.4% 17.6%; /* #1a4a10 */
+
+    /* Ingredients, as on the flavour wheel. `extra` is fruit, spice and the rest. */
+    --malt: 41.1 100% 34.9%; /* #b27a00 */
+    --malt-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --malt-text: 41.5 100% 25.5%; /* #825a00 */
+    --hop: 86.9 88.9% 21.2%; /* #3b6606 */
+    --hop-foreground: 0 0% 100%; /* #ffffff */
+    --hop-text: 86.9 88.9% 21.2%; /* #3b6606 */
+    --yeast: 281.6 63.2% 41.6%; /* #8427ad */
+    --yeast-foreground: 0 0% 100%; /* #ffffff */
+    --yeast-text: 281.6 63.2% 41.6%; /* #8427ad */
+    --water: 213.6 71.2% 52.4%; /* #2f7bdc */
+    --water-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --water-text: 214.1 67.6% 42.4%; /* #2362b5 */
+    --extra: 336 66.3% 48.8%; /* #cf2a6c */
+    --extra-foreground: 0 0% 100%; /* #ffffff */
+    --extra-text: 337 62.7% 44.1%; /* #b72a60 */
+
+    /* Readings. Gravity is `malt` (the sugar) and pressure is `water`. */
+    --temperature: 346.5 64.5% 48.6%; /* #cc2c50 */
+    --temperature-foreground: 0 0% 100%; /* #ffffff */
+    --temperature-text: 348.9 61.4% 44.7%; /* #b82c46 */
+    --ph: 162.4 80.7% 26.5%; /* #0d7a5a */
+    --ph-foreground: 0 0% 100%; /* #ffffff */
+    --ph-text: 160.6 79.2% 24.5%; /* #0d7050 */
+
+    /* How strong the light of the beer and of the stage is on a batch's
+       header (composables/beerLight.ts). */
+    --light-beer: 0.28;
+    --light-stage: 0.24;
+    /* The quiet text on that light. */
+    --light-text: 210 27.9% 23.9%; /* #2c3d4e */
+    --shadow-colour: 20 40 70;
+
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    /* Surfaces, from the page up. */
+    --background: 212.7 52.4% 8.2%; /* #0a1420 */
+    --card: 209 44.6% 12.7%; /* #12212f */
+    --popover: 209 44.6% 12.7%; /* #12212f */
+    --muted: 209.3 44.1% 18.2%; /* #1a2f43 */
+    --secondary: 209.3 44.1% 18.2%; /* #1a2f43 */
+    --accent: 207.7 41.3% 24.7%; /* #254159 */
+
+    /* Text on them. */
+    --foreground: 210 71.4% 97.3%; /* #f3f8fd */
+    --card-foreground: 210 71.4% 97.3%; /* #f3f8fd */
+    --popover-foreground: 210 71.4% 97.3%; /* #f3f8fd */
+    --secondary-foreground: 210 71.4% 97.3%; /* #f3f8fd */
+    --accent-foreground: 210 71.4% 97.3%; /* #f3f8fd */
+    --muted-foreground: 209.2 29.3% 73.9%; /* #a9bdd0 */
+
+    /* Lines. `--input` is the edge of a field, at 3:1 on a card (WCAG 1.4.11);
+       `--border` only divides. */
+    --border: 208.4 40.1% 26.9%; /* #294660 */
+    --input: 208.9 22.8% 48.2%; /* #5f7c97 */
+
+    /* Pils: what you press. `-text` is for words and icons in this colour,
+       `-line` for edges and focus rings. */
+    --primary: 44.1 100% 60%; /* #ffc933 */
+    --primary-foreground: 43.8 100% 5.1%; /* #1a1300 */
+    --primary-text: 44.1 100% 60%; /* #ffc933 */
+    --primary-line: 44.1 100% 60%; /* #ffc933 */
+    --ring: 44.1 100% 60%; /* #ffc933 */
+
+    /* IPA: where you are (the open page in the menu). */
+    --here: 31.9 100% 59%; /* #ff9d2e */
+    --here-text: 31.9 100% 59%; /* #ff9d2e */
+
+    /* The fill of a destructive button, under a white label. Its text
+       colour is the one of `bad`. */
+    --destructive: 4 63.7% 46.5%; /* #c2352b */
+    --destructive-foreground: 0 0% 100%; /* #ffffff */
+    --destructive-text: 2.5 100% 76.5%; /* #ff8c87 */
+
+    /* Signals. Always with a word or an icon. */
+    --good: 132 64.1% 61.8%; /* #5fdc78 */
+    --good-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --good-text: 132 64.1% 61.8%; /* #5fdc78 */
+    --warn: 28.5 100% 64.5%; /* #ffa04a */
+    --warn-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --warn-text: 28.5 100% 64.5%; /* #ffa04a */
+    --bad: 4.4 100% 73.5%; /* #ff8278 */
+    --bad-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --bad-text: 2.5 100% 76.5%; /* #ff8c87 */
+    --neutral: 210 22.8% 63.9%; /* #8ea3b8 */
+    --neutral-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --neutral-text: 217.1 21.2% 68.6%; /* #9eabc0 */
+
+    /* The stages of a batch. */
+    --stage-planning: 218.5 84.1% 87.6%; /* #c5d8fa */
+    --stage-planning-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --stage-planning-text: 218.5 84.1% 87.6%; /* #c5d8fa */
+    --stage-brewing: 19.2 97.9% 63.1%; /* #fd8045 */
+    --stage-brewing-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --stage-brewing-text: 19.2 97.6% 66.7%; /* #fd8c57 */
+    --stage-fermenting: 262.5 94.4% 71.8%; /* #a673fb */
+    --stage-fermenting-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --stage-fermenting-text: 264.6 92.6% 78.8%; /* #c097fb */
+    --stage-conditioning: 187.2 62.7% 49.4%; /* #2fbacd */
+    --stage-conditioning-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --stage-conditioning-text: 187.2 62.7% 49.4%; /* #2fbacd */
+    --stage-packaging: 42.1 100% 81.6%; /* #ffe3a1 */
+    --stage-packaging-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --stage-packaging-text: 42.1 100% 81.6%; /* #ffe3a1 */
+    --stage-complete: 95.3 71.8% 59.6%; /* #8be24e */
+    --stage-complete-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --stage-complete-text: 95.3 71.8% 59.6%; /* #8be24e */
+
+    /* Ingredients, as on the flavour wheel. `extra` is fruit, spice and the rest. */
+    --malt: 37.2 88.2% 56.7%; /* #f2a82f */
+    --malt-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --malt-text: 37.2 88.2% 56.7%; /* #f2a82f */
+    --hop: 90 83.1% 69.8%; /* #b2f272 */
+    --hop-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --hop-text: 90 83.1% 69.8%; /* #b2f272 */
+    --yeast: 269.8 83.4% 69.2%; /* #b06ff2 */
+    --yeast-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --yeast-text: 269.7 77.8% 77.1%; /* #c497f2 */
+    --water: 210.4 100% 71.8%; /* #6fb6ff */
+    --water-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --water-text: 210.4 100% 71.8%; /* #6fb6ff */
+    --extra: 339.6 91.9% 66.1%; /* #f8598f */
+    --extra-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --extra-text: 335.6 89% 75.1%; /* #f887b5 */
+
+    /* Readings. Gravity is `malt` (the sugar) and pressure is `water`. */
+    --temperature: 350.9 100% 68.8%; /* #ff6078 */
+    --temperature-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --temperature-text: 354.5 100% 76.5%; /* #ff8792 */
+    --ph: 152.4 83.6% 76.1%; /* #8ff5c6 */
+    --ph-foreground: 212.3 37.1% 6.9%; /* #0b1118 */
+    --ph-text: 152.4 83.6% 76.1%; /* #8ff5c6 */
+
+    --light-beer: 0.34;
+    --light-stage: 0.3;
+    --light-text: 208.4 42.2% 91.2%; /* #dfe9f2 */
+    --shadow-colour: 0 0 0;
+  }
+
+  /* Asked for more contrast, or on paper: no light, only the words. */
+  @media (prefers-contrast: more) {
+    :root,
+    .dark {
+      --light-beer: 0;
+      --light-stage: 0;
+    }
+  }
+
+  @media print {
+    :root,
+    .dark {
+      --light-beer: 0;
+      --light-stage: 0;
+    }
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  /* What the browser draws itself: the date picker and its icon, scrollbars. */
+  @media screen {
+    .dark {
+      color-scheme: dark;
+    }
+  }
+
+  /* Ensure all inputs, textareas, and selects have proper styling in dark mode */
+  .dark input,
+  .dark textarea,
+  .dark select {
+    background-color: hsl(var(--muted));
+    color: hsl(var(--foreground));
+    border-color: hsl(var(--input));
+  }
+
+  /* Ensure placeholder text is visible */
+  .dark input::placeholder,
+  .dark textarea::placeholder {
+    color: hsl(var(--muted-foreground));
+    opacity: 0.7;
+  }
+
+  /* Focus state for inputs */
+  .dark input:focus,
+  .dark textarea:focus,
+  .dark select:focus {
+    outline: none;
+    ring: 2px;
+    ring-color: hsl(var(--ring));
+    border-color: hsl(var(--ring));
+  }
+}
+
+/*
+ * Tap targets on a touch screen (#180). A finger needs about 40px; a mouse is
+ * fine with less, so this is keyed on the pointer, not the width, and a desktop
+ * with a mouse renders exactly as before. The shadcn components carry the same
+ * rule as `pointer-coarse:` classes (Button, Input, SelectTrigger, TabsTrigger,
+ * Checkbox, Switch); this covers the native fields pages still write by hand.
+ * It sets min-height, so a page's own `h-6` cannot shrink the field below it.
+ * The 1px native <select>/<input> that radix's Select, Switch and Checkbox
+ * keep for form submission are aria-hidden and not tap targets, so they keep
+ * their 1px box.
+ */
+@layer base {
+  @media (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='hidden']):not([type='color']):not([aria-hidden='true']),
+    select:not([aria-hidden='true']) {
+      min-height: 2.5rem;
+    }
+  }
+}
+
+/*
+ * The sticky bars over a batch page (#695, #716), for the charts that fit
+ * themselves into the screen under them: the phone's app bar (48px, `h-12`)
+ * and the folded batch header (49px). On a short screen (at most 500px tall,
+ * a phone held sideways) the batch header is not sticky
+ * (components/batch/BatchHeader.vue), so only the app bar is left.
+ */
+@layer base {
+  :root {
+    --batch-sticky-bars: 6.125rem;
+  }
+
+  @media (max-height: 500px) {
+    :root {
+      --batch-sticky-bars: 3rem;
+    }
+  }
+}
+
+/*
+ * A table on a phone (#256): each row is a block. The name with what stands
+ * before it and the menu, the figures under them, the buttons last. Give the
+ * table `phone-rows` and its cells `row-lead`, `row-name`, `row-menu` or
+ * `row-actions`; any other cell is a figure. The column heads are gone there
+ * (all but a box that ticks every row), so a figure that needs its name has it
+ * in a `phone-label`.
+ */
+@layer components {
+  .phone-label {
+    @apply mr-1 text-xs font-normal text-muted-foreground sm:hidden;
+  }
+
+  @media not all and (min-width: 640px) {
+    table.phone-rows,
+    table.phone-rows > tbody {
+      display: block;
+    }
+    table.phone-rows > thead:not(:has(input)),
+    table.phone-rows > thead > tr > th:not(:first-child) {
+      display: none;
+    }
+    table.phone-rows > thead,
+    table.phone-rows > thead > tr > th {
+      display: block;
+      width: auto;
+      height: auto;
+      padding: 0;
+    }
+    table.phone-rows > thead > tr,
+    table.phone-rows > tbody > tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem 0.75rem;
+      padding: 0.75rem 1rem;
+    }
+    table.phone-rows > tbody > tr > td {
+      order: 2;
+      width: auto;
+      min-width: 0;
+      padding: 0;
+      text-align: left;
+    }
+    table.phone-rows > tbody > tr > td:is(.row-lead, .row-name, .row-menu) {
+      order: 1;
+    }
+    /* The figures start on a line of their own. */
+    table.phone-rows > tbody > tr::after {
+      content: "";
+      order: 1;
+      flex-basis: 100%;
+    }
+    table.phone-rows > tbody > tr > td.row-name {
+      flex: 1 1 8rem;
+      overflow-wrap: anywhere;
+    }
+    table.phone-rows > tbody > tr > td.row-menu {
+      margin-left: auto;
+    }
+    table.phone-rows > tbody > tr > td.row-actions {
+      order: 3;
+      flex-basis: 100%;
+    }
+    table.phone-rows > tbody > tr > td.row-actions > div {
+      flex-wrap: wrap;
+      justify-content: flex-start;
+    }
+  }
+}

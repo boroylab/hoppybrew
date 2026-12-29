@@ -1,0 +1,960 @@
+{
+  "_about": "Worked brews: recipes and batches with every figure worked out from the published formulas in a small script of its own, outside the app, and never copied from it. tests/test_endpoints/test_worked_brews.py holds the server to them, test/lib/workedBrews.spec.ts the pages. A figure is {is, within, how}: the answer, how far off is still right (rounding), and the working. If one fails, work it out again on paper before you touch this file.",
+  "formulas": {
+    "gravity": {
+      "sum": "OG points = (malt lb x ppg x efficiency + sugar and extract lb x ppg) / US gallons. A malt of 1.037 gives 37 ppg; a yield of 100 % is sucrose, 46 ppg; a kilogram is 2.20462 lb, a gallon 3.78541 L.",
+      "source": "Palmer, How to Brew, 'Designing recipes'"
+    },
+    "must": {
+      "sum": "SG points = sum(L x points of the juice) + kg of sugar x 383.9 (46 ppg in kg and litres), over litres of juice + 0.62 L for each kg of sugar. It is counted as fermenting to 1.000.",
+      "source": "blending by volume; 0.62 L/kg is the volume of dissolved sucrose; docs/beverage-types.md"
+    },
+    "final": {
+      "sum": "FG = 1 + (OG - 1) x (1 - attenuation), the attenuation the average of the yeasts; what no yeast ferments (lactose) stays whole.",
+      "source": "the definition of apparent attenuation"
+    },
+    "alcohol": {
+      "sum": "ABV = (OG - FG) x 131.25",
+      "source": "Papazian, The Complete Joy of Homebrewing; the app says it uses this one (docs of modules/recipe_estimates.py)"
+    },
+    "attenuation": {
+      "sum": "(OG - FG) / (OG - 1), apparent: above 100 % when the beer ends below water",
+      "source": "the definition"
+    },
+    "bitterness": {
+      "sum": "IBU = 1.65 x 0.000125^(OG-1) x (1-e^(-0.04 min))/4.15 x alpha x mg / L of batch; pellets x 1.10; a stand at 80 C works 2.39e11 x e^(-9773/353.15) = 0.2294 as fast as a boil, also on the hops still in from the boil; first wort is boiled for the whole boil; mash and dry hops give none.",
+      "source": "Tinseth, realbeer.com/hops; Hosom's fit to Malowicki for the stand; the pellet factor and the rules as Brewfather documents them (#454)"
+    },
+    "colour": {
+      "sum": "SRM = 1.4922 x (sum of lb x degrees Lovibond / US gallons)^0.6859; Lovibond = (malt SRM + 0.76)/1.3546; EBC = 1.97 x SRM",
+      "source": "Morey 1995; the malt colour is the one of a recipe row, SRM"
+    },
+    "water": {
+      "sum": "after the boil = batch + trub; before it = that / (1 - rate x hours); in all = that + malt x absorption + mash tun loss; mash = malt x thickness; sparge = the rest. Sugar and extract take no mash water. Without a pot 10 %/h, 2 L and 1 L/kg; 2.5 L/kg when no thickness is typed.",
+      "source": "mass balance; the rate is a share of the volume before the boil (#457)"
+    },
+    "strike": {
+      "sum": "strike = target + 0.41/(L per kg) x (target - malt temperature)",
+      "source": "Palmer, How to Brew, 'Mash calculations', metric form"
+    },
+    "mash_ph": {
+      "sum": "average of the malts by weight in distilled water (Pilsner 5.75, pale 5.70, Vienna 5.56, Munich 5.43, wheat 6.04, crystal 5.22 - 0.00504 x L, roast 4.71), + (0.013 x L/kg + 0.013) x residual alkalinity, - 0.1 for each 1 % acid malt. RA in mEq/L = HCO3/61.016 - Ca/20.039/3.5 - Mg/12.1525/7.",
+      "source": "Troester 2009 (braukaiser.com), with the class values of EZ Water 3; Kolbach for the RA"
+    },
+    "salts": {
+      "sum": "mg/L = grams x share of the ion x 1000 / L. Shares by molar mass: gypsum (172.17) Ca 40.078, SO4 96.06; CaCl2.2H2O (147.01) Ca 40.078, Cl 70.906; Epsom (246.47) Mg 24.305, SO4 96.06; NaCl (58.44) Na 22.990, Cl 35.453; NaHCO3 (84.007) Na 22.990, HCO3 61.017.",
+      "source": "atomic weights"
+    },
+    "yeast": {
+      "sum": "billion cells = million per ml and degree Plato x L x P. A liquid pack loses 20 % a month; a dry sachet is 11.5 g with 200 billion. A starter makes 100 billion a litre, 1 litre at least. P = -616.868 + 1111.14 SG - 630.272 SG^2 + 135.997 SG^3.",
+      "source": "White and Zainasheff, Yeast; the ASBC table for Plato"
+    },
+    "priming": {
+      "sum": "CO2 left in the beer = 3.0378 - 0.050062 F + 0.00026555 F^2; sugar g = (wanted - left) x 1.96 x L / (g of CO2 a gram gives): table sugar 4 x 44.01/342.30, corn sugar (monohydrate) 2 x 44.01/198.17, dry malt extract 75 % of table sugar's. The same in a keg.",
+      "source": "Palmer, How to Brew, 'Priming'; stoichiometry; 1.96 g of CO2 per litre and volume"
+    },
+    "pressure": {
+      "sum": "psi = -16.6999 - 0.0101059 F + 0.00116512 F^2 + 0.173354 F V + 4.24267 V - 0.0684226 V^2; 1 bar = 14.5038 psi",
+      "source": "regression of the ASBC table (Zahm and Nagel)"
+    },
+    "brewed": {
+      "sum": "FG = the recipe's attenuation from the measured OG; IBU x (planned L / measured L) x 0.000125^(measured OG - planned OG); colour of the same malt in the measured volume.",
+      "source": "as above, Tinseth and Morey moved to what was measured"
+    },
+    "efficiency": {
+      "sum": "(OG points x L - points of sugar) / points of the malt: brewhouse with the litres in the fermenter, mash with the points and litres before the boil",
+      "source": "Palmer, How to Brew, 'Extraction efficiency'"
+    },
+    "sweetened": {
+      "sum": "juice L = L x (wanted - now) / (juice - wanted); the alcohol is thinned: ABV x L / (L + juice)",
+      "source": "blending by volume"
+    }
+  },
+  "brews": [
+    {
+      "name": "Small pale ale",
+      "why": "5 litres, dry yeast, bottles; no pot chosen",
+      "recipe": {
+        "name": "Small pale ale",
+        "batch_size": 5,
+        "boil_time": 60,
+        "efficiency": 70,
+        "fermentables": [
+          {"name": "Pale malt", "type": "Grain", "amount": 1.1, "potential": 1.037, "color": 3},
+          {"name": "Crystal 60", "type": "Grain", "amount": 0.08, "potential": 1.034, "color": 80}
+        ],
+        "hops": [
+          {"name": "Bittering", "amount": 4, "alpha": 10, "use": "Boil", "form": "Pellet", "time": 60},
+          {"name": "Late", "amount": 6, "alpha": 5.5, "use": "Boil", "form": "Leaf", "time": 10}
+        ],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 78}]
+      },
+      "figures": {
+        "og": {"is": 1.0507, "within": 0.0002, "how": "((2.425 lb x 37.0 + 0.176 lb x 34.0) x 0.7) / 1.3209 gal = 50.7 points"},
+        "fg": {"is": 1.0112, "within": 0.0002, "how": "1 + 0.0507 x (1 - 0.78)"},
+        "abv": {"is": 5.19, "within": 0.03, "how": "(1.0507 - 1.0112) x 131.25"},
+        "ibu": {"is": 25.6, "within": 0.1, "how": "bigness 1.0459; 4 g 10 % boil 60 min: 20.17; 6 g 5.5 % boil 10 min: 5.48"},
+        "ebc": {"is": 17.1, "within": 0.1, "how": "13.057 MCU: 8.69 SRM x 1.97"}
+      },
+      "water": {
+        "batch_size_l": 5,
+        "mashed_kg": 1.18,
+        "boil_minutes": 60,
+        "pot": null,
+        "mash_l": {"is": 2.95, "within": 0.051, "how": "1.18 x 2.5"},
+        "sparge_l": {"is": 6.008, "within": 0.11, "how": "8.96 - 2.95"},
+        "total_l": {"is": 8.958, "within": 0.051, "how": "(5 + 2) / (1 - 10 % x 1 h) = 7.78; + 1.18 left in the mash"}
+      },
+      "strike": {
+        "grain_weight_kg": 1.18,
+        "mash_temp_c": 66,
+        "grain_temp_c": 18,
+        "water_to_grain_ratio": 3,
+        "volume_l": {"is": 3.54, "within": 0.01, "how": "1.18 x 3"},
+        "temperature_c": {"is": 72.56, "within": 0.02, "how": "66 + 0.41/3 x 48"}
+      },
+      "mash_ph": {
+        "mash_water_l": 3.5,
+        "water": {"calcium": 60, "magnesium": 8, "bicarbonate": 30},
+        "grist": [
+          {"name": "Pale malt", "weight_kg": 1.1, "color": 3},
+          {"name": "Crystal 60", "weight_kg": 0.08, "color": 80}
+        ],
+        "ph": {"is": 5.62, "within": 0.01, "how": "(1.1 x 5.7 + 0.08 x 4.92) / 1.18 = 5.647; RA -0.46 x 0.0516"}
+      },
+      "yeast": {
+        "og": 1.052,
+        "volume_l": 5,
+        "pitch_rate": 0.75,
+        "yeast_form": "dry",
+        "yeast_age_months": 0,
+        "cells_billion": {"is": 48.0, "within": 1, "how": "0.75 x 5 x 12.86 P"},
+        "grams": {"is": 2.8, "within": 0.1, "how": "48 / 200 x 11.5"}
+      },
+      "priming": {
+        "into": "bottles",
+        "volume_l": 4.5,
+        "carbonation_level": 2.4,
+        "temp_c": 20,
+        "sugar_type": "table",
+        "grams": {"is": 26.4, "within": 0.1, "how": "(2.4 - 0.861) x 1.96 x 4.5 / 0.5143"}
+      }
+    },
+    {
+      "name": "Every kind of hop",
+      "why": "first wort, bittering, late, a stand and dry hops",
+      "recipe": {
+        "name": "Every kind of hop",
+        "batch_size": 20,
+        "boil_time": 70,
+        "efficiency": 72,
+        "fermentables": [
+          {"name": "Pale malt", "type": "Grain", "amount": 5, "potential": 1.037, "color": 3},
+          {"name": "Wheat malt", "type": "Grain", "amount": 0.5, "potential": 1.038, "color": 2.5}
+        ],
+        "hops": [
+          {"name": "First", "amount": 10, "alpha": 12, "use": "First Wort", "form": "Pellet"},
+          {"name": "Bittering", "amount": 15, "alpha": 12, "use": "Boil", "form": "Pellet", "time": 60},
+          {"name": "Late", "amount": 30, "alpha": 8, "use": "Boil", "form": "Pellet", "time": 10},
+          {"name": "Stand", "amount": 50, "alpha": 12, "use": "Whirlpool", "form": "Pellet", "time": 20},
+          {"name": "Mash", "amount": 20, "alpha": 5, "use": "Mash", "form": "Pellet", "time": 60},
+          {"name": "Dry", "amount": 100, "alpha": 12, "use": "Dry Hop", "form": "Pellet", "time": 5760}
+        ],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 80}]
+      },
+      "figures": {
+        "og": {"is": 1.0613, "within": 0.0002, "how": "((11.023 lb x 37.0 + 1.102 lb x 38.0) x 0.72) / 5.2834 gal = 61.3 points"},
+        "fg": {"is": 1.0123, "within": 0.0002, "how": "1 + 0.0613 x (1 - 0.8)"},
+        "abv": {"is": 6.44, "within": 0.03, "how": "(1.0613 - 1.0123) x 131.25"},
+        "ibu": {"is": 57.3, "within": 0.1, "how": "bigness 0.9512; 10 g 12 % first wort 70 min: 14.32; 15 g 12 % boil 60 min: 20.89; 30 g 8 % boil 10 min: 12.53; 50 g 12 % whirlpool 20 min: 9.54"},
+        "ebc": {"is": 10.4, "within": 0.1, "how": "6.293 MCU: 5.27 SRM x 1.97"}
+      },
+      "water": {
+        "batch_size_l": 20,
+        "mashed_kg": 5.5,
+        "boil_minutes": 70,
+        "pot": null,
+        "mash_l": {"is": 13.75, "within": 0.051, "how": "5.5 x 2.5"},
+        "sparge_l": {"is": 16.656, "within": 0.11, "how": "30.41 - 13.75"},
+        "total_l": {"is": 30.406, "within": 0.051, "how": "(20 + 2) / (1 - 10 % x 1.16667 h) = 24.91; + 5.50 left in the mash"}
+      },
+      "pressure": [
+        {
+          "temp_c": 1,
+          "co2_volumes": 2.5,
+          "psi": {"is": 9.12, "within": 0.06, "how": "at 33.8 F"},
+          "bar": {"is": 0.629, "within": 0.006, "how": "9.12 / 14.5038"}
+        },
+        {
+          "temp_c": 4,
+          "co2_volumes": 2.5,
+          "psi": {"is": 11.86, "within": 0.06, "how": "at 39.2 F"},
+          "bar": {"is": 0.818, "within": 0.006, "how": "11.86 / 14.5038"}
+        },
+        {
+          "temp_c": 8,
+          "co2_volumes": 2.5,
+          "psi": {"is": 15.63, "within": 0.06, "how": "at 46.4 F"},
+          "bar": {"is": 1.077, "within": 0.006, "how": "15.63 / 14.5038"}
+        }
+      ],
+      "salts": {
+        "volume_l": 30,
+        "source": {"calcium": 20, "magnesium": 3, "sodium": 10, "chloride": 15, "sulfate": 20, "bicarbonate": 60},
+        "target": {
+          "calcium": 118.4,
+          "magnesium": 12.9,
+          "sodium": 10.0,
+          "chloride": 79.3,
+          "sulfate": 207.8,
+          "bicarbonate": 60.0
+        },
+        "how": "8 g gypsum gives 62.1 calcium; 8 g gypsum gives 148.8 sulfate; 4 g calcium_chloride gives 36.3 calcium; 4 g calcium_chloride gives 64.3 chloride; 3 g epsom gives 9.9 magnesium; 3 g epsom gives 39.0 sulfate",
+        "grams": {
+          "gypsum": {"is": 8, "within": 0.03},
+          "calcium_chloride": {"is": 4, "within": 0.03},
+          "epsom": {"is": 3, "within": 0.03}
+        }
+      }
+    },
+    {
+      "name": "Lager for sixty litres",
+      "why": "a large pot with its own losses, old liquid yeast",
+      "recipe": {
+        "name": "Lager for sixty litres",
+        "batch_size": 60,
+        "boil_time": 90,
+        "efficiency": 78,
+        "fermentables": [
+          {"name": "Pilsner malt", "type": "Grain", "amount": 11, "potential": 1.037, "color": 1.7},
+          {"name": "Munich malt", "type": "Grain", "amount": 1, "potential": 1.036, "color": 9}
+        ],
+        "hops": [
+          {"name": "Bittering", "amount": 60, "alpha": 9, "use": "Boil", "form": "Pellet", "time": 60},
+          {"name": "Aroma", "amount": 60, "alpha": 4, "use": "Boil", "form": "Pellet", "time": 5}
+        ],
+        "yeasts": [{"name": "Lager", "type": "Lager", "form": "Liquid", "amount": 1, "attenuation": 82}]
+      },
+      "figures": {
+        "og": {"is": 1.0481, "within": 0.0002, "how": "((24.251 lb x 37.0 + 2.205 lb x 36.0) x 0.78) / 15.8503 gal = 48.1 points"},
+        "fg": {"is": 1.0087, "within": 0.0002, "how": "1 + 0.0481 x (1 - 0.82)"},
+        "abv": {"is": 5.17, "within": 0.03, "how": "(1.0481 - 1.0087) x 131.25"},
+        "ibu": {"is": 25.3, "within": 0.1, "how": "bigness 1.0713; 60 g 9 % boil 60 min: 23.24; 60 g 4 % boil 5 min: 2.06"},
+        "ebc": {"is": 7.3, "within": 0.1, "how": "3.781 MCU: 3.72 SRM x 1.97"}
+      },
+      "water": {
+        "batch_size_l": 60,
+        "mashed_kg": 12,
+        "boil_minutes": 90,
+        "pot": {"evap_rate": 7, "trub_chiller_loss": 4, "mash_tun_loss": 3},
+        "mash_thickness_l_per_kg": 3,
+        "mash_l": {"is": 36.0, "within": 0.051, "how": "12 x 3"},
+        "sparge_l": {"is": 50.508, "within": 0.11, "how": "86.51 - 36.00"},
+        "total_l": {"is": 86.508, "within": 0.051, "how": "(60 + 4) / (1 - 7 % x 1.5 h) = 71.51; + 15.00 left in the mash"}
+      },
+      "strike": {
+        "grain_weight_kg": 12,
+        "mash_temp_c": 64,
+        "grain_temp_c": 12,
+        "water_to_grain_ratio": 3,
+        "volume_l": {"is": 36.0, "within": 0.01, "how": "12 x 3"},
+        "temperature_c": {"is": 71.11, "within": 0.02, "how": "64 + 0.41/3 x 52"}
+      },
+      "mash_ph": {
+        "mash_water_l": 36,
+        "water": {"calcium": 40, "magnesium": 5, "bicarbonate": 120},
+        "grist": [
+          {"name": "Pilsner malt", "weight_kg": 11, "color": 1.7},
+          {"name": "Munich malt", "weight_kg": 1, "color": 9}
+        ],
+        "ph": {"is": 5.79, "within": 0.01, "how": "(11 x 5.75 + 1 x 5.43) / 12 = 5.723; RA 1.34 x 0.0520"}
+      },
+      "yeast": {
+        "og": 1.048,
+        "volume_l": 60,
+        "pitch_rate": 1.5,
+        "yeast_form": "liquid",
+        "yeast_age_months": 2,
+        "cells_per_package_billions": 200,
+        "cells_billion": {"is": 1072.0, "within": 6.4, "how": "1.5 x 60 x 11.91 P"},
+        "starter_ml": {"is": 9520, "within": 64, "how": "one pack has 120; 952 short, 10 ml a billion"}
+      },
+      "pressure": [
+        {
+          "temp_c": 0.5,
+          "co2_volumes": 2.6,
+          "psi": {"is": 9.63, "within": 0.06, "how": "at 32.9 F"},
+          "bar": {"is": 0.664, "within": 0.006, "how": "9.63 / 14.5038"}
+        },
+        {
+          "temp_c": 2,
+          "co2_volumes": 2.6,
+          "psi": {"is": 11.03, "within": 0.06, "how": "at 35.6 F"},
+          "bar": {"is": 0.761, "within": 0.006, "how": "11.03 / 14.5038"}
+        },
+        {
+          "temp_c": 12,
+          "co2_volumes": 2.6,
+          "psi": {"is": 20.83, "within": 0.06, "how": "at 53.6 F"},
+          "bar": {"is": 1.436, "within": 0.006, "how": "20.83 / 14.5038"}
+        }
+      ]
+    },
+    {
+      "name": "Barley wine",
+      "why": "1.110: the hops give much less",
+      "recipe": {
+        "name": "Barley wine",
+        "batch_size": 20,
+        "boil_time": 120,
+        "efficiency": 60,
+        "fermentables": [
+          {"name": "Pale malt", "type": "Grain", "amount": 11, "potential": 1.037, "color": 3},
+          {"name": "Crystal 80", "type": "Grain", "amount": 0.5, "potential": 1.034, "color": 107},
+          {"name": "Table sugar", "type": "Sugar", "amount": 0.65, "yield_": 100, "color": 0}
+        ],
+        "hops": [{"name": "Bittering", "amount": 70, "alpha": 14, "use": "Boil", "form": "Pellet", "time": 60}],
+        "yeasts": [{"name": "Strong ale", "type": "Ale", "form": "Liquid", "amount": 1, "attenuation": 76}]
+      },
+      "figures": {
+        "og": {"is": 1.1186, "within": 0.0002, "how": "((24.251 lb x 37.0 + 1.102 lb x 34.0) x 0.6 + 1.433 lb x 46.0) / 5.2834 gal = 118.6 points"},
+        "fg": {"is": 1.0285, "within": 0.0002, "how": "1 + 0.1186 x (1 - 0.76)"},
+        "abv": {"is": 11.83, "within": 0.03, "how": "(1.1186 - 1.0285) x 131.25"},
+        "ibu": {"is": 67.1, "within": 0.1, "how": "bigness 0.5681; 70 g 14 % boil 60 min: 67.10"},
+        "ebc": {"is": 29.8, "within": 0.1, "how": "29.338 MCU: 15.15 SRM x 1.97"}
+      },
+      "water": {
+        "batch_size_l": 20,
+        "mashed_kg": 11.5,
+        "boil_minutes": 120,
+        "pot": null,
+        "mash_l": {"is": 28.75, "within": 0.051, "how": "11.5 x 2.5"},
+        "sparge_l": {"is": 10.25, "within": 0.11, "how": "39.00 - 28.75"},
+        "total_l": {"is": 39.0, "within": 0.051, "how": "(20 + 2) / (1 - 10 % x 2 h) = 27.50; + 11.50 left in the mash"}
+      },
+      "yeast": {
+        "og": 1.11,
+        "volume_l": 20,
+        "pitch_rate": 1.5,
+        "yeast_form": "liquid",
+        "yeast_age_months": 0,
+        "cells_per_package_billions": 200,
+        "cells_billion": {"is": 778.0, "within": 4.7, "how": "1.5 x 20 x 25.93 P"},
+        "starter_ml": {"is": 5780, "within": 47, "how": "one pack has 200; 578 short, 10 ml a billion"}
+      },
+      "priming": {
+        "into": "bottles",
+        "volume_l": 18,
+        "carbonation_level": 2.1,
+        "temp_c": 18,
+        "sugar_type": "dme",
+        "grams": {"is": 108.4, "within": 0.33, "how": "(2.1 - 0.915) x 1.96 x 18 / 0.3857"}
+      },
+      "at_efficiency": {
+        "measured_pct": 55,
+        "sugar_share": {"is": 0.1052, "within": 0.002, "how": "12.48 of 118.63 points come from the sugar"},
+        "og": {"is": 1.1098, "within": 0.0003, "how": "106.15 x 55/60 + 12.48 = 109.8 points"}
+      }
+    },
+    {
+      "name": "Table beer",
+      "why": "1.025",
+      "recipe": {
+        "name": "Table beer",
+        "batch_size": 20,
+        "boil_time": 60,
+        "efficiency": 75,
+        "fermentables": [{"name": "Pale malt", "type": "Grain", "amount": 2.15, "potential": 1.037, "color": 3}],
+        "hops": [{"name": "Bittering", "amount": 15, "alpha": 10, "use": "Boil", "form": "Pellet", "time": 60}],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 70}]
+      },
+      "figures": {
+        "og": {"is": 1.0249, "within": 0.0002, "how": "((4.740 lb x 37.0) x 0.75) / 5.2834 gal = 24.9 points"},
+        "fg": {"is": 1.0075, "within": 0.0002, "how": "1 + 0.0249 x (1 - 0.7)"},
+        "abv": {"is": 2.29, "within": 0.03, "how": "(1.0249 - 1.0075) x 131.25"},
+        "ibu": {"is": 23.8, "within": 0.1, "how": "bigness 1.3192; 15 g 10 % boil 60 min: 23.85"},
+        "ebc": {"is": 5.5, "within": 0.1, "how": "2.490 MCU: 2.79 SRM x 1.97"}
+      },
+      "water": {
+        "batch_size_l": 20,
+        "mashed_kg": 2.15,
+        "boil_minutes": 60,
+        "pot": null,
+        "mash_l": {"is": 5.375, "within": 0.051, "how": "2.15 x 2.5"},
+        "sparge_l": {"is": 21.219, "within": 0.11, "how": "26.59 - 5.38"},
+        "total_l": {"is": 26.594, "within": 0.051, "how": "(20 + 2) / (1 - 10 % x 1 h) = 24.44; + 2.15 left in the mash"}
+      },
+      "yeast": {
+        "og": 1.025,
+        "volume_l": 20,
+        "pitch_rate": 0.75,
+        "yeast_form": "dry",
+        "yeast_age_months": 0,
+        "cells_billion": {"is": 95.0, "within": 1, "how": "0.75 x 20 x 6.32 P"},
+        "grams": {"is": 5.5, "within": 0.1, "how": "95 / 200 x 11.5"}
+      },
+      "priming": {
+        "into": "bottles",
+        "volume_l": 19,
+        "carbonation_level": 2.8,
+        "temp_c": 22,
+        "sugar_type": "corn",
+        "grams": {"is": 166.5, "within": 0.5, "how": "(2.8 - 0.815) x 1.96 x 19 / 0.4442"}
+      }
+    },
+    {
+      "name": "Extract only",
+      "why": "nothing mashed, so no mash water and no efficiency",
+      "recipe": {
+        "name": "Extract only",
+        "batch_size": 20,
+        "boil_time": 60,
+        "efficiency": 70,
+        "fermentables": [
+          {"name": "Light dry malt extract", "type": "Dry Extract", "amount": 2.5, "potential": 1.044, "color": 8},
+          {"name": "Amber malt syrup", "type": "Extract", "amount": 0.7, "potential": 1.036, "color": 13}
+        ],
+        "hops": [{"name": "Bittering", "amount": 25, "alpha": 10, "use": "Boil", "form": "Pellet", "time": 60}],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 76}]
+      },
+      "figures": {
+        "og": {"is": 1.0564, "within": 0.0002, "how": "(5.512 lb x 44.0 + 1.543 lb x 36.0) / 5.2834 gal = 56.4 points"},
+        "fg": {"is": 1.0135, "within": 0.0002, "how": "1 + 0.0564 x (1 - 0.76)"},
+        "abv": {"is": 5.63, "within": 0.03, "how": "(1.0564 - 1.0135) x 131.25"},
+        "ibu": {"is": 29.9, "within": 0.1, "how": "bigness 0.9938; 25 g 10 % boil 60 min: 29.94"},
+        "ebc": {"is": 14.0, "within": 0.1, "how": "9.713 MCU: 7.10 SRM x 1.97"}
+      },
+      "water": {
+        "batch_size_l": 20,
+        "mashed_kg": 0,
+        "boil_minutes": 60,
+        "pot": null,
+        "mash_l": {"is": 0.0, "within": 0.051, "how": "0 x 2.5"},
+        "sparge_l": {"is": 24.444, "within": 0.11, "how": "24.44 - 0.00"},
+        "total_l": {"is": 24.444, "within": 0.051, "how": "(20 + 2) / (1 - 10 % x 1 h) = 24.44; + 0.00 left in the mash"}
+      },
+      "priming": {
+        "into": "bottles",
+        "volume_l": 19,
+        "carbonation_level": 2.4,
+        "temp_c": 20,
+        "sugar_type": "dme",
+        "grams": {"is": 148.5, "within": 0.45, "how": "(2.4 - 0.861) x 1.96 x 19 / 0.3857"}
+      }
+    },
+    {
+      "name": "Milk stout",
+      "why": "lactose no yeast ferments; roast and hard water in the mash",
+      "recipe": {
+        "name": "Milk stout",
+        "batch_size": 20,
+        "boil_time": 60,
+        "efficiency": 72,
+        "fermentables": [
+          {"name": "Pale malt", "type": "Grain", "amount": 4, "potential": 1.037, "color": 3},
+          {"name": "Roasted barley", "type": "Grain", "amount": 0.4, "potential": 1.029, "color": 500},
+          {"name": "Crystal 60", "type": "Grain", "amount": 0.3, "potential": 1.034, "color": 80},
+          {"name": "Lactose", "type": "Sugar", "amount": 0.45, "potential": 1.041, "color": 0}
+        ],
+        "hops": [{"name": "Bittering", "amount": 30, "alpha": 9, "use": "Boil", "form": "Pellet", "time": 60}],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 75}]
+      },
+      "figures": {
+        "og": {"is": 1.0587, "within": 0.0002, "how": "((8.818 lb x 37.0 + 0.882 lb x 29.0 + 0.661 lb x 34.0) x 0.72 + 0.992 lb x 41.0) / 5.2834 gal = 58.7 points"},
+        "fg": {"is": 1.0205, "within": 0.0002, "how": "1 + 0.0587 x (1 - 0.75 x (1 - 0.1311))"},
+        "abv": {"is": 5.02, "within": 0.03, "how": "(1.0587 - 1.0205) x 131.25"},
+        "ibu": {"is": 31.7, "within": 0.1, "how": "bigness 0.9735; 30 g 9 % boil 60 min: 31.67"},
+        "ebc": {"is": 56.2, "within": 0.1, "how": "73.798 MCU: 28.52 SRM x 1.97"}
+      },
+      "water": {
+        "batch_size_l": 20,
+        "mashed_kg": 4.7,
+        "boil_minutes": 60,
+        "pot": null,
+        "mash_l": {"is": 11.75, "within": 0.051, "how": "4.7 x 2.5"},
+        "sparge_l": {"is": 17.394, "within": 0.11, "how": "29.14 - 11.75"},
+        "total_l": {"is": 29.144, "within": 0.051, "how": "(20 + 2) / (1 - 10 % x 1 h) = 24.44; + 4.70 left in the mash"}
+      },
+      "mash_ph": {
+        "mash_water_l": 12,
+        "water": {"calcium": 100, "magnesium": 10, "bicarbonate": 250},
+        "grist": [
+          {"name": "Pale malt", "weight_kg": 4, "color": 3},
+          {"name": "Roasted barley", "weight_kg": 0.4, "color": 500},
+          {"name": "Crystal 60", "weight_kg": 0.3, "color": 80}
+        ],
+        "ph": {"is": 5.68, "within": 0.01, "how": "(4 x 5.7 + 0.4 x 4.71 + 0.3 x 4.92) / 4.7 = 5.566; RA 2.55 x 0.0462"}
+      }
+    },
+    {
+      "name": "Wheat beer",
+      "why": "two yeasts: the average attenuation; acid malt",
+      "recipe": {
+        "name": "Wheat beer",
+        "batch_size": 23,
+        "boil_time": 60,
+        "efficiency": 75,
+        "fermentables": [
+          {"name": "Wheat malt", "type": "Grain", "amount": 2.6, "potential": 1.038, "color": 2},
+          {"name": "Pilsner malt", "type": "Grain", "amount": 2.1, "potential": 1.037, "color": 1.7},
+          {"name": "Acidulated malt", "type": "Grain", "amount": 0.1, "potential": 1.027, "color": 2}
+        ],
+        "hops": [{"name": "Bittering", "amount": 20, "alpha": 5, "use": "Boil", "form": "Leaf", "time": 60}],
+        "yeasts": [
+          {"name": "Wheat A", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 74},
+          {"name": "Wheat B", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 80}
+        ]
+      },
+      "figures": {
+        "og": {"is": 1.0488, "within": 0.0002, "how": "((5.732 lb x 38.0 + 4.630 lb x 37.0 + 0.220 lb x 27.0) x 0.75) / 6.0760 gal = 48.8 points"},
+        "fg": {"is": 1.0112, "within": 0.0002, "how": "1 + 0.0488 x (1 - 0.77)"},
+        "abv": {"is": 4.93, "within": 0.03, "how": "(1.0488 - 1.0112) x 131.25"},
+        "ibu": {"is": 10.1, "within": 0.1, "how": "bigness 1.0645; 20 g 5 % boil 60 min: 10.14"},
+        "ebc": {"is": 6.8, "within": 0.1, "how": "3.380 MCU: 3.44 SRM x 1.97"}
+      },
+      "water": {
+        "batch_size_l": 23,
+        "mashed_kg": 4.8,
+        "boil_minutes": 60,
+        "pot": null,
+        "mash_l": {"is": 12.0, "within": 0.051, "how": "4.8 x 2.5"},
+        "sparge_l": {"is": 20.578, "within": 0.11, "how": "32.58 - 12.00"},
+        "total_l": {"is": 32.578, "within": 0.051, "how": "(23 + 2) / (1 - 10 % x 1 h) = 27.78; + 4.80 left in the mash"}
+      },
+      "mash_ph": {
+        "mash_water_l": 14.4,
+        "water": {"calcium": 50, "magnesium": 10, "bicarbonate": 60},
+        "grist": [
+          {"name": "Wheat malt", "weight_kg": 2.6, "color": 2},
+          {"name": "Pilsner malt", "weight_kg": 2.1, "color": 1.7},
+          {"name": "Acidulated malt", "weight_kg": 0.1, "color": 2}
+        ],
+        "ph": {"is": 5.71, "within": 0.01, "how": "(2.6 x 6.04 + 2.1 x 5.75) / 4.7 = 5.910; RA 0.15 x 0.0520; acid malt 2.1 %"}
+      },
+      "priming": {
+        "into": "bottles",
+        "volume_l": 22,
+        "carbonation_level": 3.3,
+        "temp_c": 21,
+        "sugar_type": "corn",
+        "grams": {"is": 239.1, "within": 0.72, "how": "(3.3 - 0.837) x 1.96 x 22 / 0.4442"}
+      },
+      "pressure": [
+        {
+          "temp_c": 4,
+          "co2_volumes": 3.3,
+          "psi": {"is": 20.38, "within": 0.06, "how": "at 39.2 F"},
+          "bar": {"is": 1.405, "within": 0.006, "how": "20.38 / 14.5038"}
+        },
+        {
+          "temp_c": 20,
+          "co2_volumes": 3.3,
+          "psi": {"is": 40.16, "within": 0.06, "how": "at 68 F"},
+          "bar": {"is": 2.769, "within": 0.006, "how": "40.16 / 14.5038"}
+        }
+      ]
+    },
+    {
+      "name": "Dry saison",
+      "why": "measured 0.998: a beer can end below water",
+      "recipe": {
+        "name": "Dry saison",
+        "batch_size": 20,
+        "boil_time": 60,
+        "efficiency": 75,
+        "fermentables": [
+          {"name": "Pilsner malt", "type": "Grain", "amount": 4, "potential": 1.037, "color": 1.7},
+          {"name": "Table sugar", "type": "Sugar", "amount": 0.4, "yield_": 100, "color": 0}
+        ],
+        "hops": [{"name": "Bittering", "amount": 25, "alpha": 6, "use": "Boil", "form": "Pellet", "time": 60}],
+        "yeasts": [{"name": "Saison", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 90}]
+      },
+      "figures": {
+        "og": {"is": 1.054, "within": 0.0002, "how": "((8.818 lb x 37.0) x 0.75 + 0.882 lb x 46.0) / 5.2834 gal = 54.0 points"},
+        "fg": {"is": 1.0054, "within": 0.0002, "how": "1 + 0.0540 x (1 - 0.9)"},
+        "abv": {"is": 6.38, "within": 0.03, "how": "(1.0540 - 1.0054) x 131.25"},
+        "ibu": {"is": 18.4, "within": 0.1, "how": "bigness 1.0156; 25 g 6 % boil 60 min: 18.36"},
+        "ebc": {"is": 6.3, "within": 0.1, "how": "3.031 MCU: 3.19 SRM x 1.97"}
+      },
+      "brewed": {
+        "measured": {"measured_og": 1.054, "measured_fg": 0.998, "fermenter_volume_l": 20},
+        "fg": {"is": 0.998, "within": 0.0006, "how": "measured"},
+        "abv": {"is": 7.4, "within": 0.06, "how": "(1.054 - 0.9980) x 131.25"},
+        "attenuation": {"is": 104, "within": 0.6, "how": "0.0560 / 0.054"},
+        "ibu": {"is": 18, "within": 0.6, "how": "18.4 x 20/20 x 1.0000"},
+        "ebc": {"is": 6, "within": 0.6, "how": "3.031 MCU"}
+      },
+      "priming": {
+        "into": "bottles",
+        "volume_l": 19,
+        "carbonation_level": 3.0,
+        "temp_c": 28,
+        "sugar_type": "table",
+        "grams": {"is": 165.4, "within": 0.5, "how": "(3 - 0.716) x 1.96 x 19 / 0.5143"}
+      }
+    },
+    {
+      "name": "Enzyme lager planned dry",
+      "why": "a yeast that takes everything: the plan is 1.000",
+      "recipe": {
+        "name": "Enzyme lager planned dry",
+        "batch_size": 20,
+        "boil_time": 60,
+        "efficiency": 75,
+        "fermentables": [{"name": "Pilsner malt", "type": "Grain", "amount": 4, "potential": 1.037, "color": 1.7}],
+        "hops": [{"name": "Bittering", "amount": 15, "alpha": 8, "use": "Boil", "form": "Pellet", "time": 60}],
+        "yeasts": [{"name": "Enzyme lager", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 100}]
+      },
+      "figures": {
+        "og": {"is": 1.0463, "within": 0.0002, "how": "((8.818 lb x 37.0) x 0.75) / 5.2834 gal = 46.3 points"},
+        "fg": {"is": 1.0, "within": 0.0002, "how": "1 + 0.0463 x (1 - 1)"},
+        "abv": {"is": 6.08, "within": 0.03, "how": "(1.0463 - 1.0000) x 131.25"},
+        "ibu": {"is": 15.7, "within": 0.1, "how": "bigness 1.0882; 15 g 8 % boil 60 min: 15.74"},
+        "ebc": {"is": 6.3, "within": 0.1, "how": "3.031 MCU: 3.19 SRM x 1.97"}
+      },
+      "brewed": {
+        "measured": {"measured_og": 1.047, "fermenter_volume_l": 19},
+        "fg": {"is": 1.0, "within": 0.0006, "how": "1 + 0.047 x (1 - 1.0000)"},
+        "abv": {"is": 6.2, "within": 0.06, "how": "(1.047 - 1.0000) x 131.25"},
+        "attenuation": {"is": 100, "within": 0.6, "how": "0.0470 / 0.047"},
+        "ibu": {"is": 16, "within": 0.6, "how": "15.7 x 20/19 x 0.9939"},
+        "ebc": {"is": 7, "within": 0.6, "how": "3.191 MCU"}
+      }
+    },
+    {
+      "name": "Imported recipe",
+      "why": "OG and FG typed: alcohol and bitterness come from them",
+      "recipe": {
+        "name": "Imported recipe",
+        "batch_size": 20,
+        "boil_time": 60,
+        "efficiency": 75,
+        "og": 1.06,
+        "fg": 1.012,
+        "fermentables": [{"name": "Pale malt", "type": "Grain", "amount": 5, "potential": 1.037, "color": 3}],
+        "hops": [
+          {"name": "Bittering", "amount": 25, "alpha": 12, "use": "Boil", "form": "Pellet", "time": 60},
+          {"name": "Late", "amount": 25, "alpha": 6, "use": "Boil", "form": "Pellet", "time": 15}
+        ],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 75}]
+      },
+      "figures": {
+        "og": {"is": 1.0579, "within": 0.0002, "how": "((11.023 lb x 37.0) x 0.75) / 5.2834 gal = 57.9 points"},
+        "fg": {"is": 1.015, "within": 0.0002, "how": "1 + 0.0600 x (1 - 0.75)"},
+        "abv": {"is": 6.3, "within": 0.03, "how": "(1.0600 - 1.0120) x 131.25"},
+        "ibu": {"is": 43.4, "within": 0.1, "how": "bigness 0.9623; 25 g 12 % boil 60 min: 34.79; 25 g 6 % boil 15 min: 8.63"},
+        "ebc": {"is": 9.8, "within": 0.1, "how": "5.791 MCU: 4.98 SRM x 1.97"}
+      }
+    },
+    {
+      "name": "Hit too strong",
+      "why": "brewed at 1.062 with less in the fermenter than planned",
+      "recipe": {
+        "name": "Hit too strong",
+        "batch_size": 20,
+        "boil_time": 60,
+        "efficiency": 72,
+        "fermentables": [
+          {"name": "Pale malt", "type": "Grain", "amount": 4.6, "potential": 1.037, "color": 3},
+          {"name": "Crystal 40", "type": "Grain", "amount": 0.3, "potential": 1.034, "color": 53}
+        ],
+        "hops": [{"name": "Bittering", "amount": 20, "alpha": 12, "use": "Boil", "form": "Pellet", "time": 60}],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 77}]
+      },
+      "figures": {
+        "og": {"is": 1.0542, "within": 0.0002, "how": "((10.141 lb x 37.0 + 0.661 lb x 34.0) x 0.72) / 5.2834 gal = 54.2 points"},
+        "fg": {"is": 1.0125, "within": 0.0002, "how": "1 + 0.0542 x (1 - 0.77)"},
+        "abv": {"is": 5.48, "within": 0.03, "how": "(1.0542 - 1.0125) x 131.25"},
+        "ibu": {"is": 29.3, "within": 0.1, "how": "bigness 1.0138; 20 g 12 % boil 60 min: 29.32"},
+        "ebc": {"is": 14.6, "within": 0.1, "how": "10.296 MCU: 7.39 SRM x 1.97"}
+      },
+      "brewed": {
+        "measured": {"measured_og": 1.062, "fermenter_volume_l": 17.5},
+        "fg": {"is": 1.014, "within": 0.0006, "how": "1 + 0.062 x (1 - 0.7700)"},
+        "abv": {"is": 6.3, "within": 0.06, "how": "(1.062 - 1.0143) x 131.25"},
+        "attenuation": {"is": 77, "within": 0.6, "how": "0.0477 / 0.062"},
+        "ibu": {"is": 31, "within": 0.6, "how": "29.3 x 20/17.5 x 0.9323"},
+        "ebc": {"is": 16, "within": 0.6, "how": "11.767 MCU"}
+      }
+    },
+    {
+      "name": "From kettle to bottle",
+      "why": "every volume measured",
+      "recipe": {
+        "name": "From kettle to bottle",
+        "batch_size": 21,
+        "boil_time": 75,
+        "efficiency": 70,
+        "fermentables": [
+          {"name": "Pale malt", "type": "Grain", "amount": 5, "potential": 1.037, "color": 3},
+          {"name": "Table sugar", "type": "Sugar", "amount": 0.3, "yield_": 100, "color": 0}
+        ],
+        "hops": [{"name": "Bittering", "amount": 25, "alpha": 10, "use": "Boil", "form": "Pellet", "time": 60}],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 80}]
+      },
+      "figures": {
+        "og": {"is": 1.0569, "within": 0.0002, "how": "((11.023 lb x 37.0) x 0.7 + 0.661 lb x 46.0) / 5.5476 gal = 56.9 points"},
+        "fg": {"is": 1.0114, "within": 0.0002, "how": "1 + 0.0569 x (1 - 0.8)"},
+        "abv": {"is": 5.98, "within": 0.03, "how": "(1.0569 - 1.0114) x 131.25"},
+        "ibu": {"is": 28.4, "within": 0.1, "how": "bigness 0.9890; 25 g 10 % boil 60 min: 28.38"},
+        "ebc": {"is": 9.5, "within": 0.1, "how": "5.515 MCU: 4.81 SRM x 1.97"}
+      },
+      "volumes": {
+        "measured": {
+          "water_in_volume_l": 32.0,
+          "pre_boil_volume_l": 27.0,
+          "pre_boil_gravity": 1.045,
+          "post_boil_volume_l": 23.4,
+          "fermenter_volume_l": 21.0,
+          "packaged_volume_l": 19.5,
+          "measured_og": 1.056,
+          "measured_fg": 1.011
+        },
+        "mash": {"is": 5.0, "within": 0.01, "how": "32 - 27"},
+        "boil": {"is": 3.6, "within": 0.01, "how": "27 - 23.4"},
+        "kettle": {"is": 2.4, "within": 0.01, "how": "23.4 - 21"},
+        "ferment": {"is": 1.5, "within": 0.01, "how": "21 - 19.5"},
+        "boil_pct_per_h": {"is": 10.7, "within": 0.06, "how": "3.6 / 27 / 1.25 h"},
+        "absorption_l_per_kg": {"is": 1.0, "within": 0.001, "how": "5 / 5 kg of malt, the sugar not"},
+        "mash_efficiency": {"is": 78.7, "within": 0.06, "how": "45 x 27 / 1543.9"},
+        "brewhouse_efficiency": {"is": 69.5, "within": 0.06, "how": "(56 x 21 - 115.2 x 21/23.4) / 1543.9"}
+      },
+      "water": {
+        "batch_size_l": 21,
+        "mashed_kg": 5,
+        "boil_minutes": 75,
+        "pot": {
+          "evap_rate": 0,
+          "measured_from_brews": {
+            "evaporation_pct_per_h": {"mean": 10.7, "brews": 1},
+            "trub_chiller_loss_l": {"mean": 2.4, "brews": 1},
+            "grain_absorption_l_per_kg": {"mean": 1.0, "brews": 1}
+          },
+          "mash_tun_loss": 2
+        },
+        "mash_l": {"is": 12.5, "within": 0.051, "how": "5 x 2.5"},
+        "sparge_l": {"is": 19.513, "within": 0.11, "how": "32.01 - 12.50"},
+        "total_l": {"is": 32.013, "within": 0.051, "how": "(21 + 2.4) / (1 - 10.7 % x 1.25 h) = 27.01; + 5.00 left in the mash"}
+      },
+      "priming": {
+        "into": "bottles",
+        "volume_l": 19.5,
+        "carbonation_level": 2.3,
+        "temp_c": 19,
+        "sugar_type": "table",
+        "grams": {"is": 105.0, "within": 0.31, "how": "(2.3 - 0.887) x 1.96 x 19.5 / 0.5143"}
+      }
+    },
+    {
+      "name": "Dry cider",
+      "why": "ends below 1.000",
+      "recipe": {
+        "name": "Dry cider",
+        "beverage_type": "cider",
+        "batch_size": 20,
+        "fermentables": [
+          {"name": "Apple juice", "type": "Juice", "amount": 20, "amount_is_weight": false, "potential": 1.048},
+          {"name": "Table sugar", "type": "Sugar", "amount": 0.5, "yield_": 100}
+        ],
+        "hops": [],
+        "yeasts": [{"name": "Cider yeast", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 75}]
+      },
+      "figures": {
+        "og": {"is": 1.0567, "within": 0.0002, "how": "(20 x 48 + 0.5 x 383.9) / 20.31 L = 56.7 points"},
+        "fg": {"is": 1.0, "within": 0.0001, "how": "juice and sugar ferment out"},
+        "abv": {"is": 7.44, "within": 0.03, "how": "0.0567 x 131.25"}
+      },
+      "brewed": {
+        "measured": {"measured_og": 1.056, "measured_fg": 0.996},
+        "fg": {"is": 0.996, "within": 0.0006, "how": "measured"},
+        "abv": {"is": 7.9, "within": 0.06, "how": "(1.056 - 0.9960) x 131.25"},
+        "attenuation": {"is": 107, "within": 0.6, "how": "0.0600 / 0.056"}
+      },
+      "priming": {
+        "into": "bottles",
+        "volume_l": 19,
+        "carbonation_level": 2.6,
+        "temp_c": 18,
+        "sugar_type": "corn",
+        "grams": {"is": 141.3, "within": 0.42, "how": "(2.6 - 0.915) x 1.96 x 19 / 0.4442"}
+      }
+    },
+    {
+      "name": "Sweetened cider",
+      "why": "apple juice after fermentation",
+      "sweetened": {
+        "volume_l": 19,
+        "gravity": 0.998,
+        "juice_gravity": 1.048,
+        "original_gravity": 1.05,
+        "target_gravity": 1.006,
+        "juice_l": {"is": 3.62, "within": 0.011, "how": "19 x 8 / 42"},
+        "abv_now": {"is": 6.83, "within": 0.01, "how": "0.052 x 131.25"},
+        "abv_after": {"is": 5.73, "within": 0.01, "how": "6.825 x 19 / 22.62"}
+      },
+      "juice_brix": {
+        "brix": 11.9,
+        "gravity": {"is": 1.048, "within": 0.0006, "how": "1 + 11.9 / (258.6 - 11.9 x 227.1 / 258.2), the usual fit of the Plato table"}
+      }
+    },
+    {
+      "name": "Five gallons in pounds and ounces",
+      "why": "a US recipe: 5 gal, 10 lb of malt, 1 oz and 0.5 oz of hops; the figures are shown in Fahrenheit, psi and ounces",
+      "recipe": {
+        "name": "Five gallons in pounds and ounces",
+        "batch_size": 18.927,
+        "boil_time": 60,
+        "efficiency": 75,
+        "fermentables": [{"name": "Pale malt", "type": "Grain", "amount": 4.5359, "potential": 1.037, "color": 3}],
+        "hops": [
+          {"name": "Bittering", "amount": 28.3, "alpha": 10, "use": "Boil", "form": "Leaf", "time": 60},
+          {"name": "Late", "amount": 14.2, "alpha": 5, "use": "Boil", "form": "Leaf", "time": 15}
+        ],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Liquid", "amount": 1, "attenuation": 75}]
+      },
+      "figures": {
+        "og": {"is": 1.0555, "within": 0.0002, "how": "((10.000 lb x 37.0) x 0.75) / 5.0000 gal = 55.5 points"},
+        "fg": {"is": 1.0139, "within": 0.0002, "how": "1 + 0.0555 x (1 - 0.75)"},
+        "abv": {"is": 5.46, "within": 0.03, "how": "(1.0555 - 1.0139) x 131.25"},
+        "ibu": {"is": 36.9, "within": 0.1, "how": "bigness 1.0020; 28.3 g 10 % boil 60 min: 32.83; 14.2 g 5 % boil 15 min: 4.09"},
+        "ebc": {"is": 9.5, "within": 0.1, "how": "5.551 MCU: 4.84 SRM x 1.97"}
+      },
+      "yeast": {
+        "og": 1.056,
+        "volume_l": 18.927,
+        "pitch_rate": 0.75,
+        "yeast_form": "liquid",
+        "yeast_age_months": 0,
+        "cells_per_package_billions": 100,
+        "cells_billion": {"is": 196.0, "within": 1.2, "how": "0.75 x 18.927 x 13.80 P"},
+        "starter_ml": {"is": 1000, "within": 0, "how": "one pack has 100; 96 short, 10 ml a billion, a litre at least"}
+      },
+      "strike": {
+        "grain_weight_kg": 4.5359,
+        "mash_temp_c": 66.67,
+        "grain_temp_c": 20.0,
+        "water_to_grain_ratio": 2.608,
+        "volume_l": {"is": 11.83, "within": 0.01, "how": "4.5359 x 2.608"},
+        "temperature_c": {"is": 74.01, "within": 0.02, "how": "66.67 + 0.41/2.608 x 46.67"}
+      },
+      "priming": {
+        "into": "bottles",
+        "volume_l": 18.927,
+        "carbonation_level": 2.4,
+        "temp_c": 20.0,
+        "sugar_type": "corn",
+        "grams": {"is": 128.5, "within": 0.39, "how": "(2.4 - 0.861) x 1.96 x 18.927 / 0.4442"}
+      },
+      "pressure": [
+        {
+          "temp_c": 3.33,
+          "co2_volumes": 2.5,
+          "psi": {"is": 11.24, "within": 0.06, "how": "at 37.994 F"},
+          "bar": {"is": 0.775, "within": 0.006, "how": "11.24 / 14.5038"}
+        }
+      ]
+    },
+    {
+      "name": "Kegged with sugar",
+      "why": "sugar in the keg: the same sum as in bottles",
+      "priming": {
+        "into": "a keg",
+        "volume_l": 18,
+        "carbonation_level": 2.4,
+        "temp_c": 20,
+        "sugar_type": "table",
+        "grams": {"is": 105.5, "within": 0.32, "how": "(2.4 - 0.861) x 1.96 x 18 / 0.5143"}
+      },
+      "pressure": [
+        {
+          "temp_c": 10,
+          "co2_volumes": 2.4,
+          "psi": {"is": 16.3, "within": 0.06, "how": "at 50 F"},
+          "bar": {"is": 1.124, "within": 0.006, "how": "16.30 / 14.5038"}
+        },
+        {
+          "temp_c": 15,
+          "co2_volumes": 2.4,
+          "psi": {"is": 21.09, "within": 0.06, "how": "at 59 F"},
+          "bar": {"is": 1.454, "within": 0.006, "how": "21.09 / 14.5038"}
+        },
+        {
+          "temp_c": 25,
+          "co2_volumes": 2.4,
+          "psi": {"is": 31.25, "within": 0.06, "how": "at 77 F"},
+          "bar": {"is": 2.155, "within": 0.006, "how": "31.25 / 14.5038"}
+        }
+      ]
+    },
+    {
+      "name": "Salts for a dark beer",
+      "why": "sodium with bicarbonate and with chloride",
+      "salts": {
+        "volume_l": 25,
+        "source": {"calcium": 5, "magnesium": 1, "sodium": 3, "chloride": 4, "sulfate": 5, "bicarbonate": 10},
+        "target": {
+          "calcium": 59.5,
+          "magnesium": 1.0,
+          "sodium": 70.4,
+          "chloride": 136.9,
+          "sulfate": 5.0,
+          "bicarbonate": 126.2
+        },
+        "how": "4 g baking_soda gives 43.8 sodium; 4 g baking_soda gives 116.2 bicarbonate; 1.5 g table_salt gives 23.6 sodium; 1.5 g table_salt gives 36.4 chloride; 5 g calcium_chloride gives 54.5 calcium; 5 g calcium_chloride gives 96.5 chloride",
+        "grams": {
+          "baking_soda": {"is": 4, "within": 0.03},
+          "table_salt": {"is": 1.5, "within": 0.03},
+          "calcium_chloride": {"is": 5, "within": 0.03}
+        }
+      }
+    },
+    {
+      "name": "Stronger than its recipe",
+      "why": "planned with 6 kg where the recipe has 4.5: the batch's own figures",
+      "recipe": {
+        "name": "Stronger than its recipe",
+        "batch_size": 20,
+        "boil_time": 60,
+        "efficiency": 72,
+        "fermentables": [{"name": "Pale malt", "type": "Grain", "amount": 6, "potential": 1.037, "color": 3}],
+        "hops": [{"name": "Bittering", "amount": 20, "alpha": 12, "use": "Boil", "form": "Pellet", "time": 60}],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 80}]
+      },
+      "figures": {
+        "og": {"is": 1.0667, "within": 0.0002, "how": "((13.228 lb x 37.0) x 0.72) / 5.2834 gal = 66.7 points"},
+        "fg": {"is": 1.0133, "within": 0.0002, "how": "1 + 0.0667 x (1 - 0.8)"},
+        "abv": {"is": 7.0, "within": 0.03, "how": "(1.0667 - 1.0133) x 131.25"},
+        "ibu": {"is": 26.2, "within": 0.1, "how": "bigness 0.9061; 20 g 12 % boil 60 min: 26.21"},
+        "ebc": {"is": 11.1, "within": 0.1, "how": "6.949 MCU: 5.64 SRM x 1.97"}
+      },
+      "planned_from_kg": 4.5
+    },
+    {
+      "name": "Scaled down",
+      "why": "written for 20 litres, scaled to 8: the same beer",
+      "recipe": {
+        "name": "Scaled down",
+        "batch_size": 20,
+        "boil_time": 60,
+        "efficiency": 70,
+        "fermentables": [
+          {"name": "Pale malt", "type": "Grain", "amount": 4.4, "potential": 1.037, "color": 3},
+          {"name": "Crystal 60", "type": "Grain", "amount": 0.25, "potential": 1.034, "color": 80}
+        ],
+        "hops": [
+          {"name": "Bittering", "amount": 20, "alpha": 11, "use": "Boil", "form": "Pellet", "time": 60},
+          {"name": "Stand", "amount": 30, "alpha": 11, "use": "Whirlpool", "form": "Pellet", "time": 15}
+        ],
+        "yeasts": [{"name": "House ale", "type": "Ale", "form": "Dry", "amount": 1, "attenuation": 77}]
+      },
+      "figures": {
+        "og": {"is": 1.05, "within": 0.0002, "how": "((9.700 lb x 37.0 + 0.551 lb x 34.0) x 0.7) / 5.2834 gal = 50.0 points"},
+        "fg": {"is": 1.0115, "within": 0.0002, "how": "1 + 0.0500 x (1 - 0.77)"},
+        "abv": {"is": 5.06, "within": 0.03, "how": "(1.0500 - 1.0115) x 131.25"},
+        "ibu": {"is": 32.9, "within": 0.1, "how": "bigness 1.0524; 20 g 11 % boil 60 min: 28.19; 30 g 11 % whirlpool 15 min: 4.76"},
+        "ebc": {"is": 15.5, "within": 0.1, "how": "11.316 MCU: 7.88 SRM x 1.97"}
+      },
+      "scaled_to": 8
+    }
+  ]
+}

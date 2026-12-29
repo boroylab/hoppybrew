@@ -1,0 +1,58 @@
+# Core Framework
+# starlette is pinned so pip-audit and the image agree on the version that
+# answers requests. fastapi is held at 0.133.x on purpose: later releases nest
+# included routers instead of listing their routes, slowapi 0.1.10 then finds no
+# handler for a request, and the global rate limit silently stops working
+# (tests/test_global_rate_limit.py). Move it together with slowapi.
+fastapi==0.133.1
+starlette==1.11.2
+python-multipart==0.0.37
+uvicorn==0.58.0
+slowapi==0.1.10  # API rate limiting (brute-force protection on /auth/*)
+redis==8.2.1  # optional shared cache + durable rate-limit storage (#140; opt-in via REDIS_ENABLED)
+
+# ORM & Database
+SQLAlchemy==2.1.10
+sqlalchemy-utils==0.43.0
+psycopg==3.3.11
+alembic==1.20.1
+
+# Data Validation
+pydantic==2.14.4
+pydantic-settings==2.16.4
+pydantic-extra-types==2.11.1
+email-validator==2.4.0
+
+# Authentication
+# NOTE: Using PyJWT instead of python-jose to avoid ecdsa CVE-2024-23342
+PyJWT[crypto]==2.15.1
+passlib==1.9.6
+
+# Configuration & Environment
+config==0.5.1
+python-dotenv==1.2.4
+
+# Web Scraping
+# (pandas and pdfplumber used to be listed here; nothing in the backend imports
+# either.)
+requests==2.34.2
+beautifulsoup4==4.15.0
+# XML from users (BeerXML recipe import, references import) is parsed through
+# defusedxml: no entity expansion, no external entities or DTDs.
+defusedxml==0.7.1
+bs4==0.0.2
+# Supplier product pictures are checked and shrunk to 800 px WebP before
+# they are stored (#690, modules/product_image_store.py).
+pillow==13.0.0
+
+# The AI chat's requests to its provider (modules/ai_chat); also what
+# Starlette's TestClient needs.
+httpx==0.29.0
+
+# Testing
+pytest==9.2.0
+pytest-asyncio==1.5.0
+pytest-cov==7.1.0
+
+# Code Quality
+flake8==7.5.0

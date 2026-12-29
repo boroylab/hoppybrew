@@ -1,0 +1,267 @@
+<template>
+  <div class="bg-card rounded-lg border border-border p-6 shadow-sm">
+    <div class="flex items-center justify-between mb-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-lg bg-extra/15 flex items-center justify-center">
+          <Icon name="lucide:flask-conical" class="w-5 h-5 text-extra" />
+        </div>
+        <div>
+          <h3 class="text-lg font-semibold text-card-foreground">{{ title }}</h3>
+          <span class="text-sm text-muted-foreground">
+            {{ miscs.length }} item{{ miscs.length !== 1 ? 's' : '' }}
+          </span>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap justify-end">
+        <div v-if="showLinkingControls" class="flex items-center gap-2">
+          <Badge v-if="linkedCount > 0" variant="outline" class="text-good border-good/40">
+            <Icon name="lucide:link" class="w-3 h-3 mr-1" />
+            {{ linkedCount }} linked
+          </Badge>
+          <!-- "Unlinked" only when there is stock to link to: on an install
+               without stock items it pointed at nothing. -->
+          <Badge
+            v-if="hasStock && unlinkedCount > 0" variant="outline" class="text-warn border-warn/40"
+            title="Not linked to an inventory item" data-testid="unlinked-badge-miscs">
+            <Icon name="lucide:unlink" class="w-3 h-3 mr-1" />
+            {{ unlinkedCount }} unlinked
+          </Badge>
+        </div>
+        <Button
+          v-if="editable" variant="outline" size="sm" class="min-h-10"
+          data-testid="ingredient-add-misc" @click="emit('add')">
+          <Icon name="lucide:plus" class="w-4 h-4 mr-1" />
+          {{ addLabel }}
+        </Button>
+      </div>
+    </div>
+
+    <div class="space-y-2">
+      <p v-if="!miscs.length" class="text-sm text-muted-foreground py-2">
+        No miscs yet.
+      </p>
+      <div v-for="(misc, index) in sortedMiscs" :key="misc.id || index"
+        class="relative flex items-stretch rounded-lg border transition-colors" :class="[
+          getLinkedItem(misc)
+            ? 'border-good/40 bg-good/10'
+            : 'border-border bg-muted/30 hover:bg-muted/50'
+        ]">
+        <!-- Type indicator -->
+        <div class="w-2 rounded-l-lg flex-shrink-0" :style="{ backgroundColor: getMiscTypeColor(misc.type) }" />
+
+        <div class="flex-1 p-3 flex items-center gap-3">
+          <!-- Main info -->
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-medium text-card-foreground">
+                {{ misc.name || 'Unnamed Addition' }}
+              </span>
+              <Badge v-if="misc.type" variant="secondary" class="text-xs bg-extra/15 text-foreground">
+                {{ tx(misc.type || '') }}
+              </Badge>
+            </div>
+
+            <!-- Linked inventory item info -->
+            <div v-if="getLinkedItem(misc)" class="mt-1 flex items-center gap-2 text-xs">
+              <Icon name="lucide:link" class="w-3 h-3 text-good" />
+              <NuxtLink
+                :to="`/inventory/manage?category=misc&search=${encodeURIComponent(getLinkedItem(misc)?.name || '')}`"
+                class="text-good hover:underline font-medium">
+                {{ getLinkedItem(misc)?.name }}
+              </NuxtLink>
+              <span
+                v-if="getLinkedItem(misc)?.current_stock !== undefined && getLinkedItem(misc)?.current_stock !== null"
+                class="text-muted-foreground"
+              >
+                • {{ formatStockQuantity(getLinkedItem(misc)?.current_stock, getLinkedItem(misc)?.current_stock_unit || getLinkedItem(misc)?.default_unit) }}
+              </span>
+            </div>
+
+            <!-- Recipe misc details -->
+            <div class="mt-1 flex items-center gap-3 text-sm text-muted-foreground flex-wrap">
+              <span v-if="misc.use" class="flex items-center gap-1 font-medium">
+                <Icon name="lucide:clock" class="w-3 h-3" />
+                {{ tx(misc.use || '') }}
+              </span>
+              <span v-if="additionTimeText(misc)" class="flex items-center gap-1" data-testid="misc-time">
+                {{ additionTimeText(misc) }}
+              </span>
+              <span v-if="misc.amount_is_weight === false" class="flex items-center gap-1 text-xs">
+                <Icon name="lucide:droplet" class="w-3 h-3" />
+                Volume
+              </span>
+              <span v-else-if="misc.amount_is_weight === true" class="flex items-center gap-1 text-xs">
+                <Icon name="lucide:scale" class="w-3 h-3" />
+                Weight
+              </span>
+            </div>
+
+            <!-- Use for description -->
+            <div v-if="misc.use_for" class="mt-1 text-xs text-muted-foreground truncate">
+              {{ misc.use_for }}
+            </div>
+          </div>
+
+          <!-- Amount -->
+          <div class="text-right flex-shrink-0">
+            <div class="font-semibold text-card-foreground">
+              {{ additionText(misc) || '—' }}
+            </div>
+          </div>
+
+          <!-- Link button -->
+          <Button
+v-if="showLinkingControls" :aria-label="tx('Link {0}', [misc.name])" variant="ghost" size="icon"
+            class="flex-shrink-0"
+            :class="getLinkedItem(misc) ? 'text-good' : 'text-muted-foreground'" @click="openLinkDialog(misc)">
+            <Icon :name="getLinkedItem(misc) ? 'lucide:link' : 'lucide:link-2'" class="w-4 h-4" />
+          </Button>
+          <RecipeIngredientRowActions
+            v-if="editable" :name="misc.name" :test-id="`misc-${misc.id}`"
+            @edit="emit('edit', misc)" @remove="emit('remove', misc)" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Notes for miscs with descriptions -->
+    <div v-if="miscsWithNotes.length > 0" class="mt-4 pt-4 border-t border-border space-y-2">
+      <div v-for="misc in miscsWithNotes" :key="misc.name" class="text-sm">
+        <div class="font-medium text-card-foreground">{{ misc.name }}:</div>
+        <div class="text-muted-foreground ml-2">
+          {{ misc.notes || misc.use_for }}
+        </div>
+      </div>
+    </div>
+
+    <!-- Link dialog -->
+    <IngredientLinkDialog v-model:open="linkDialogOpen" ingredient-type="misc" :recipe-name="selectedMisc?.name || ''"
+      :current-link-id="selectedMisc?.stock_item_id ?? null" @link="handleLink" @unlink="handleUnlink"
+      @create-new="handleCreateNew" />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { formatStockQuantity } from '@/composables/inventoryManage'
+import type { RecipeMisc as Misc } from '~/types/recipe'
+import type { LinkedStockItem } from '~/types/inventory'
+import { additionText } from '@/lib/amountText'
+import { additionMinutes, additionTimeText } from '@/lib/additionTime'
+import { tx } from '@/lib/translate'
+
+interface Props {
+  miscs: Misc[]
+  showLinkingControls?: boolean
+  linkedItems?: Map<number, LinkedStockItem>
+  /** Is there any stock item to link to? Without one, no "unlinked" count. */
+  hasStock?: boolean
+  /** Add, edit and remove controls: a writer editing the recipe. */
+  editable?: boolean
+  /** The block's heading and its add button; a cider calls these additives. */
+  title?: string
+  addLabel?: string
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  showLinkingControls: false,
+  editable: false,
+  hasStock: true,
+  title: tx('Miscellaneous'),
+  addLabel: tx('Add misc'),
+  linkedItems: () => new Map()
+})
+
+const emit = defineEmits<{
+  (e: 'link', miscId: number, stockItemId: number): void
+  (e: 'unlink', miscId: number): void
+  (e: 'create-new', misc: Misc): void
+  (e: 'add'): void
+  (e: 'edit', row: Misc): void
+  (e: 'remove', row: Misc): void
+}>()
+
+// Link dialog state
+const linkDialogOpen = ref(false)
+const selectedMisc = ref<Misc | null>(null)
+
+// Sort miscs by use and time
+const sortedMiscs = computed(() => {
+  return [...props.miscs].sort((a, b) => {
+    const useOrder = {
+      Boil: 1,
+      Mash: 0,
+      Fermentation: 2,
+      Primary: 3,
+      Secondary: 4,
+    }
+    const useA = useOrder[a.use as keyof typeof useOrder] ?? 5
+    const useB = useOrder[b.use as keyof typeof useOrder] ?? 5
+
+    if (useA !== useB) return useA - useB
+
+    const timeA = additionMinutes(a) || 0
+    const timeB = additionMinutes(b) || 0
+    return timeB - timeA
+  })
+})
+
+// Filter miscs that have notes or use descriptions
+const miscsWithNotes = computed(() => {
+  return props.miscs.filter((misc) => misc.notes || misc.use_for)
+})
+
+// Count linked/unlinked items
+const linkedCount = computed(() => {
+  return props.miscs.filter(m => m.stock_item_id || props.linkedItems.has(m.id || 0)).length
+})
+
+const unlinkedCount = computed(() => {
+  return props.miscs.length - linkedCount.value
+})
+
+// Get linked inventory item for a misc (keyed by recipe ingredient id)
+const getLinkedItem = (misc: Misc | null): LinkedStockItem | undefined => {
+  if (!misc) return undefined
+
+  if (misc.id && props.linkedItems.has(misc.id)) {
+    return props.linkedItems.get(misc.id)
+  }
+
+  return undefined
+}
+
+// Water salts are water, herbs are green like hops, the rest is an extra.
+const getMiscTypeColor = (type?: string): string => {
+  if (!type) return 'hsl(var(--border))'
+  const lowerType = type.toLowerCase()
+  if (lowerType.includes('water')) return 'hsl(var(--water))'
+  if (lowerType.includes('herb')) return 'hsl(var(--hop))'
+  return 'hsl(var(--extra))'
+}
+
+// Open link dialog
+const openLinkDialog = (misc: Misc) => {
+  selectedMisc.value = misc
+  linkDialogOpen.value = true
+}
+
+// Handle link
+const handleLink = (stockItemId: number) => {
+  if (selectedMisc.value?.id) {
+    emit('link', selectedMisc.value.id, stockItemId)
+  }
+}
+
+// Handle unlink
+const handleUnlink = () => {
+  if (selectedMisc.value?.id) {
+    emit('unlink', selectedMisc.value.id)
+  }
+}
+
+// Handle create new
+const handleCreateNew = () => {
+  if (selectedMisc.value) {
+    emit('create-new', selectedMisc.value)
+  }
+}
+</script>

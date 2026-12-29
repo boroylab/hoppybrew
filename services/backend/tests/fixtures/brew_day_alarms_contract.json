@@ -1,0 +1,144 @@
+{
+  "about": "The brew-day alarms, as the open page rings them and as the server sends them to the phone (#213). Read by tests/test_modules/test_brew_day_alarms.py and by the frontend's test/composables/brewDayAlarmsContract.spec.ts. `after` is minutes since the timer was started.",
+  "cases": [
+    {
+      "name": "a mash with ramps, one of them learned, and a sparge kettle of 40 minutes",
+      "timer": "mash",
+      "state": { "spargeHeatMinutes": 40 },
+      "steps": [
+        { "id": 1, "name": "Protein rest", "step_temp": 52, "step_time": 10, "ramp_time": 5 },
+        { "id": 2, "name": "Saccharification", "step_temp": 66, "step_time": 60, "ramp_time": 10 },
+        { "id": 3, "name": "Mash out", "step_temp": 78, "step_time": 10, "ramp_time": 10 },
+        { "id": 4, "name": "Ramp to boil", "step_temp": 100, "step_time": 0, "ramp_time": 15 }
+      ],
+      "heat_profile": { "ramps": { "66": { "avgMin": 13.5, "n": 2 } } },
+      "alarms": [
+        { "key": "mash:sparge-heat", "after": 68.5, "title": "Start heating sparge water", "body": "Sparge in about 40 min — switch on the sparge kettle now." },
+        { "key": "mash:complete", "after": 108.5, "title": "Mash complete", "body": "109 min reached — time to mash out." }
+      ]
+    },
+    {
+      "name": "a learned ramp to the temperature the mash starts at is not added (#333)",
+      "timer": "mash",
+      "state": {},
+      "steps": [
+        { "id": 1, "name": "Infusion", "step_temp": 67, "step_time": 60, "ramp_time": null },
+        { "id": 2, "name": "Mash out", "step_temp": 76, "step_time": 10, "ramp_time": null }
+      ],
+      "heat_profile": { "ramps": { "67": { "avgMin": 15, "n": 1 } } },
+      "alarms": [
+        { "key": "mash:sparge-heat", "after": 34, "title": "Start heating sparge water", "body": "Sparge in about 45 min — switch on the sparge kettle now." },
+        { "key": "mash:complete", "after": 79, "title": "Mash complete", "body": "79 min reached — time to mash out." }
+      ]
+    },
+    {
+      "name": "nobody touched the sparge kettle's minutes",
+      "timer": "mash",
+      "state": {},
+      "steps": [{ "id": 1, "name": "Infusion", "step_temp": 67, "step_time": 60, "ramp_time": 0 }],
+      "heat_profile": null,
+      "alarms": [
+        { "key": "mash:sparge-heat", "after": 15, "title": "Start heating sparge water", "body": "Sparge in about 45 min — switch on the sparge kettle now." },
+        { "key": "mash:complete", "after": 60, "title": "Mash complete", "body": "60 min reached — time to mash out." }
+      ]
+    },
+    {
+      "name": "steps without a ramp time heat one degree a minute, and a typed 0 stays 0",
+      "timer": "mash",
+      "state": { "spargeHeatMinutes": 30 },
+      "steps": [
+        { "id": 1, "name": "Protein rest", "step_temp": 52, "step_time": 10, "ramp_time": null },
+        { "id": 2, "name": "Saccharification", "step_temp": 67, "step_time": 60, "ramp_time": null },
+        { "id": 3, "name": "Mash out", "step_temp": 78, "step_time": 10, "ramp_time": 0 }
+      ],
+      "heat_profile": null,
+      "alarms": [
+        { "key": "mash:sparge-heat", "after": 65, "title": "Start heating sparge water", "body": "Sparge in about 30 min — switch on the sparge kettle now." },
+        { "key": "mash:complete", "after": 95, "title": "Mash complete", "body": "95 min reached — time to mash out." }
+      ]
+    },
+    {
+      "name": "the box for the sparge kettle was emptied: no reminder",
+      "timer": "mash",
+      "state": { "spargeHeatMinutes": "off" },
+      "steps": [{ "id": 1, "name": "Infusion", "step_temp": 67, "step_time": 60, "ramp_time": 0 }],
+      "heat_profile": null,
+      "alarms": [
+        { "key": "mash:complete", "after": 60, "title": "Mash complete", "body": "60 min reached — time to mash out." }
+      ]
+    },
+    {
+      "name": "a boil: only what has its time in the boil",
+      "timer": "boil",
+      "state": {},
+      "boil_time": 70,
+      "hops": [
+        { "id": 1, "name": "Bitter hop", "amount": 38, "use": "Boil", "time": 60 },
+        { "id": 2, "name": "Late hop", "amount": 12.5, "use": "Boil", "time": 7.5 },
+        { "id": 3, "name": "Stand hop", "amount": 40, "use": "Whirlpool", "time": 20 },
+        { "id": 4, "name": "Dry hop", "amount": 60, "use": "Dry Hop", "time": 3 },
+        { "id": 5, "name": "First hop", "amount": 10, "use": "First Wort", "time": 60 },
+        { "id": 6, "name": "Mash hop", "amount": 10, "use": "Mash", "time": 60 },
+        { "id": 7, "name": "No time yet", "amount": 10, "use": "Boil", "time": null },
+        { "id": 8, "name": "Longer than the boil", "amount": 5, "use": "Boil", "time": 90 }
+      ],
+      "miscs": [
+        { "id": 1, "name": "Fining", "amount": 1, "unit": "item", "use": "Boil", "time": 10 },
+        { "id": 2, "name": "Salt", "amount": 4, "unit": "g", "use": "Mash", "time": 60 }
+      ],
+      "alarms": [
+        { "key": "boil:hop-8", "after": 0, "title": "Add Longer than the boil", "body": "5 g, at 90 min remaining." },
+        { "key": "boil:hop-1", "after": 10, "title": "Add Bitter hop", "body": "38 g, at 60 min remaining." },
+        { "key": "boil:misc-1", "after": 60, "title": "Add Fining", "body": "1 item, at 10 min remaining." },
+        { "key": "boil:hop-2", "after": 62.5, "title": "Add Late hop", "body": "12.5 g, at 7.5 min remaining." },
+        { "key": "boil:complete", "after": 70, "title": "Boil complete", "body": "70 min reached — flame out." }
+      ]
+    },
+    {
+      "name": "a recipe that says nothing about the boil",
+      "timer": "boil",
+      "state": {},
+      "boil_time": null,
+      "hops": [],
+      "miscs": [],
+      "alarms": [{ "key": "boil:complete", "after": 60, "title": "Boil complete", "body": "60 min reached — flame out." }]
+    },
+    {
+      "name": "a recipe that is not boiled",
+      "timer": "boil",
+      "state": {},
+      "boil_time": 0,
+      "hops": [{ "id": 1, "name": "Tea hop", "amount": 10, "use": "Boil", "time": 10 }],
+      "miscs": [],
+      "alarms": []
+    },
+    {
+      "name": "a mash with a step that has no time: nobody knows when it ends",
+      "timer": "mash",
+      "state": { "spargeHeatMinutes": 40 },
+      "steps": [
+        { "id": 1, "name": "Saccharification", "step_temp": 66, "step_time": 60, "ramp_time": 10 },
+        { "id": 2, "name": "Mash out", "step_temp": 78, "step_time": null, "ramp_time": 10 }
+      ],
+      "heat_profile": null,
+      "alarms": []
+    },
+    {
+      "name": "a scaled batch: 1.75 g is weighed as 1.8, and flameout is after the boil",
+      "timer": "boil",
+      "state": {},
+      "boil_time": 60,
+      "hops": [
+        { "id": 1, "name": "Late hop", "amount": 1.75, "use": "Boil", "time": 10 },
+        { "id": 3, "name": "Nobody weighed it", "amount": null, "use": "Boil", "time": 5 },
+        { "id": 2, "name": "Last hop", "amount": 7, "use": "Flameout", "time": 0 }
+      ],
+      "miscs": [],
+      "alarms": [
+        { "key": "boil:hop-1", "after": 50, "title": "Add Late hop", "body": "1.8 g, at 10 min remaining." },
+        { "key": "boil:hop-3", "after": 55, "title": "Add Nobody weighed it", "body": "no amount, at 5 min remaining." },
+        { "key": "boil:complete", "after": 60, "title": "Boil complete", "body": "60 min reached — flame out." }
+      ]
+    }
+  ]
+}

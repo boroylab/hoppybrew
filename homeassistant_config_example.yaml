@@ -1,0 +1,260 @@
+# Example HomeAssistant Configuration for HoppyBrew
+
+# This file contains example configurations for integrating HoppyBrew with HomeAssistant.
+# Copy the relevant sections to your HomeAssistant configuration.yaml file.
+#
+# Before you start:
+# - Set HOPPYBREW_HOME_ASSISTANT=true in HoppyBrew's .env and restart it. The
+#   endpoints are off by default (they answer 404 while off).
+# - Create a HoppyBrew account for Home Assistant (role viewer is enough), get
+#   a token for it from POST /api/auth/token, and put it in Home Assistant's
+#   secrets.yaml:
+#       hoppybrew_auth_header: "Bearer <access_token>"
+#   The token expires after ACCESS_TOKEN_EXPIRE_MINUTES (7 days by default);
+#   renew it there when it does.
+
+# ============================================================================
+# BASIC SETUP - Monitor Active Batches
+# ============================================================================
+
+sensor:
+  # Overall brewery status showing number of active batches
+  - platform: rest
+    name: "HoppyBrew Active Batches"
+    resource: http://192.168.1.100:3010/api/homeassistant/summary
+    headers:
+      Authorization: !secret hoppybrew_auth_header
+    value_template: "{{ value_json.active_batches }}"
+    # Unavailable, not an old figure, once the token has expired
+    availability: "{{ value_json is defined and value_json.active_batches is defined }}"
+    unit_of_measurement: "batches"
+    icon: mdi:brewery
+    json_attributes:
+      - total_batches
+      - brewing_batches
+      - fermenting_batches
+      - conditioning_batches
+      - ready_batches
+      - state
+    scan_interval: 300  # Update every 5 minutes
+
+# ============================================================================
+# SPECIFIC BATCH MONITORING
+# ============================================================================
+
+  # Monitor a specific batch by ID (replace with your batch ID)
+  - platform: rest
+    name: "Current Brew - IPA Batch 1"
+    resource: http://192.168.1.100:3010/api/homeassistant/batches/1
+    headers:
+      Authorization: !secret hoppybrew_auth_header
+    value_template: "{{ value_json.state }}"
+    availability: "{{ value_json is defined and value_json.state is defined }}"
+    icon: mdi:beer
+    json_attributes_path: "$.attributes"
+    json_attributes:
+      - batch_name
+      - batch_number
+      - batch_size
+      - batch_size_unit
+      - age_days
+      - brewer
+      - brew_date
+      - recipe_name
+      - last_activity
+      - last_activity_time
+    scan_interval: 300
+
+  # The litres in the brewhouse, the fermenters and conditioning
+  - platform: rest
+    name: "Beer Being Made"
+    resource: http://192.168.1.100:3010/api/homeassistant/batches
+    headers:
+      Authorization: !secret hoppybrew_auth_header
+    value_template: >
+      {{ value_json | selectattr('state', 'in', ['brewing', 'fermenting', 'conditioning'])
+         | sum(attribute='attributes.batch_size') | round(1) }}
+    availability: "{{ value_json is defined and value_json is not mapping }}"
+    unit_of_measurement: "L"
+    icon: mdi:cup-water
+    scan_interval: 300
+
+# ============================================================================
+# TEMPLATE SENSORS - Derived Values
+# ============================================================================
+
+template:
+  - sensor:
+      # Show age of current batch
+      - name: "Current Batch Age"
+        unique_id: "hoppybrew_current_batch_age"
+        state: >
+          {% set age = state_attr('sensor.current_brew_ipa_batch_1', 'age_days') %}
+          {{ age if age else 0 }}
+        unit_of_measurement: "days"
+        icon: mdi:calendar-clock
+
+# ============================================================================
+# AUTOMATIONS - Notifications and Actions
+# ============================================================================
+
+automation:
+  # Notify when batch moves to fermenting stage
+  - alias: "Notify Fermentation Started"
+    trigger:
+      - platform: state
+        entity_id: sensor.current_brew_ipa_batch_1
+        to: "fermenting"
+    action:
+      - service: notify.mobile_app
+        data:
+          title: "🍺 Fermentation Started"
+          message: "{{ state_attr('sensor.current_brew_ipa_batch_1', 'batch_name') }} has entered fermentation stage!"
+          data:
+            notification_icon: mdi:flask
+
+  # Notify when batch is ready
+  - alias: "Notify Batch Ready"
+    trigger:
+      - platform: state
+        entity_id: sensor.current_brew_ipa_batch_1
+        to: "ready"
+    action:
+      - service: notify.mobile_app
+        data:
+          title: "🍺 Batch Ready!"
+          message: "{{ state_attr('sensor.current_brew_ipa_batch_1', 'batch_name') }} is ready to drink!"
+          data:
+            notification_icon: mdi:beer
+
+  # Alert if fermentation taking too long (>21 days)
+  - alias: "Alert Long Fermentation"
+    trigger:
+      - platform: template
+        value_template: >
+          {{ state_attr('sensor.current_brew_ipa_batch_1', 'age_days') | int > 21 and 
+             states('sensor.current_brew_ipa_batch_1') == 'fermenting' }}
+    action:
+      - service: notify.mobile_app
+        data:
+          title: "⚠️ Long Fermentation"
+          message: "Batch has been fermenting for {{ state_attr('sensor.current_brew_ipa_batch_1', 'age_days') }} days. Check if ready for next stage."
+
+  # Daily status update for active batches
+  - alias: "Daily Brewery Status"
+    trigger:
+      - platform: time
+        at: "09:00:00"
+    condition:
+      - condition: numeric_state
+        entity_id: sensor.hoppybrew_active_batches
+        above: 0
+    action:
+      - service: notify.mobile_app
+        data:
+          title: "☕ Daily Brewery Update"
+          message: >
+            Active batches: {{ states('sensor.hoppybrew_active_batches') }}
+            Fermenting: {{ state_attr('sensor.hoppybrew_active_batches', 'fermenting_batches') }}
+            Conditioning: {{ state_attr('sensor.hoppybrew_active_batches', 'conditioning_batches') }}
+            Ready: {{ state_attr('sensor.hoppybrew_active_batches', 'ready_batches') }}
+
+# ============================================================================
+# LOVELACE DASHBOARD - Custom Cards
+# ============================================================================
+
+# Add to your Lovelace dashboard configuration (ui-lovelace.yaml or via UI)
+
+# Example 1: Entities Card showing brewery status
+# type: entities
+# title: HoppyBrew Brewery
+# entities:
+#   - entity: sensor.hoppybrew_active_batches
+#     name: Active Batches
+#   - type: attribute
+#     entity: sensor.hoppybrew_active_batches
+#     attribute: brewing_batches
+#     name: Currently Brewing
+#     icon: mdi:pot-steam
+#   - type: attribute
+#     entity: sensor.hoppybrew_active_batches
+#     attribute: fermenting_batches
+#     name: Fermenting
+#     icon: mdi:flask
+#   - type: attribute
+#     entity: sensor.hoppybrew_active_batches
+#     attribute: conditioning_batches
+#     name: Conditioning
+#     icon: mdi:barrel
+#   - type: attribute
+#     entity: sensor.hoppybrew_active_batches
+#     attribute: ready_batches
+#     name: Ready to Drink
+#     icon: mdi:beer
+
+# Example 2: Gauge Card for batch progress
+# type: gauge
+# entity: sensor.current_batch_age
+# name: Batch Age
+# min: 0
+# max: 28
+# severity:
+#   green: 0
+#   yellow: 14
+#   red: 21
+# unit: days
+
+# Example 3: Markdown Card with batch details
+# type: markdown
+# content: |
+#   ## Current Batch
+#   **Name:** {{ state_attr('sensor.current_brew_ipa_batch_1', 'batch_name') }}
+#   **Recipe:** {{ state_attr('sensor.current_brew_ipa_batch_1', 'recipe_name') }}
+#   **Size:** {{ state_attr('sensor.current_brew_ipa_batch_1', 'batch_size') }} {{ state_attr('sensor.current_brew_ipa_batch_1', 'batch_size_unit') }}
+#   **Age:** {{ state_attr('sensor.current_brew_ipa_batch_1', 'age_days') }} days
+#   **Stage:** {{ states('sensor.current_brew_ipa_batch_1') }}
+#   **Brewer:** {{ state_attr('sensor.current_brew_ipa_batch_1', 'brewer') }}
+
+# ============================================================================
+# ADVANCED - Multiple Batch Monitoring
+# ============================================================================
+
+# To monitor multiple batches, create separate sensors for each batch ID:
+
+# sensor:
+#   - platform: rest
+#     name: "Batch 1 - IPA"
+#     resource: http://192.168.1.100:3010/api/homeassistant/batches/1
+#     headers:
+#       Authorization: !secret hoppybrew_auth_header
+#     value_template: "{{ value_json.state }}"
+#     json_attributes_path: "$.attributes"
+#     json_attributes:
+#       - batch_name
+#       - age_days
+#     
+#   - platform: rest
+#     name: "Batch 2 - Stout"
+#     resource: http://192.168.1.100:3010/api/homeassistant/batches/2
+#     headers:
+#       Authorization: !secret hoppybrew_auth_header
+#     value_template: "{{ value_json.state }}"
+#     json_attributes_path: "$.attributes"
+#     json_attributes:
+#       - batch_name
+#       - age_days
+
+# ============================================================================
+# NOTES
+# ============================================================================
+
+# 1. Replace "192.168.1.100:3010" with your actual HoppyBrew server address
+# 2. Replace batch IDs (e.g., "/batches/1") with your actual batch IDs
+# 3. Adjust scan_interval based on your needs (default: 60 seconds, recommended: 300 seconds)
+# 4. Customize entity names and icons to match your preferences
+# 5. For mobile notifications, replace "notify.mobile_app" with your actual notification service
+# 6. Test each configuration section individually before adding all at once
+# 7. Check HomeAssistant logs if sensors don't appear or update
+# 8. Use Developer Tools > States to verify sensor data
+
+# For more information, see documents/features/HOMEASSISTANT_INTEGRATION.md in the HoppyBrew repository

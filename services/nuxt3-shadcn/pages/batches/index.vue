@@ -1,0 +1,363 @@
+<script setup lang="ts">
+/**
+ * Batches Index Page
+ * 
+ * Overview of all brewing batches with stats and filtering:
+ * - Status-based stats (planning, brewing, fermenting, etc.)
+ * - Search, filter, and sort functionality
+ * - Table and card view modes
+ */
+import { defineAsyncComponent } from 'vue'
+import type { Batch, BatchStatus } from '@/composables/useBatches'
+import { daysInCurrentPhase, phaseOfStatus } from '@/composables/useBatchPhase'
+import { plural } from '~/lib/plural'
+import { formatDate as formatAppDate } from '@/lib/dates'
+import BatchListMenu from '@/components/batch/BatchListMenu.vue'
+import { batchDisplayName } from '@/composables/useBatchLabel'
+import ListPage from '@/components/list/ListPage.vue'
+import ListStatCard from '@/components/list/ListStatCard.vue'
+import ListToolbar from '@/components/list/ListToolbar.vue'
+import ListViewToggle from '@/components/list/ListViewToggle.vue'
+import { useBeverageTypeFilter } from '@/composables/useBeverageTypeFilter'
+import BeverageTypeBadge from '@/components/BeverageTypeBadge.vue'
+import { matchesSearch } from '@/lib/search'
+import { tx, uiLocale } from '@/lib/translate'
+import { batchStatusWord } from '@/composables/useStatusColors'
+import { useCurrentUser } from '@/composables/useCurrentUser'
+
+// A viewer may only read: no button that the server would refuse.
+const { readOnly } = useCurrentUser()
+
+const BatchDeleteDialog = defineAsyncComponent(() => import('@/components/batch/BatchDeleteDialog.vue'))
+const BrewAgainDialog = defineAsyncComponent(() => import('@/components/batch/BrewAgainDialog.vue'))
+
+definePageMeta({
+    layout: 'default',
+})
+
+const router = useRouter()
+const { batches, loading, error, fetchAll } = useBatches()
+const { getBatchStatusColor } = useStatusColors()
+
+// Kept while the app is open: going back from a batch finds the list as it was
+// left (#468), as on Shared Recipes.
+const searchQuery = useState('batches:search', () => '')
+const filterStatus = useState<BatchStatus | 'all'>('batches:status', () => 'all')
+const viewMode = useViewMode<'table' | 'cards'>('batches', 'cards', ['table', 'cards'])
+const sortBy = useState<'name' | 'date' | 'status'>('batches:sort', () => 'date')
+const sortOrder = useState<'asc' | 'desc'>('batches:order', () => 'desc')
+// Beer / Cider / ...: the filter and the badges only show while the list holds
+// more than one beverage, so a beer-only brewery sees the page it always did.
+const beverageFilter = useBeverageTypeFilter<Batch>('batches', () => batches.value)
+const selectedBeverage = beverageFilter.selected
+const showBeverage = beverageFilter.visible
+const beverageOptions = beverageFilter.options
+
+function clearFilters() {
+    filterStatus.value = 'all'
+    searchQuery.value = ''
+    beverageFilter.clear()
+}
+
+// Status order for sorting
+const statusOrder: Record<string, number> = {
+    planning: 1,
+    brewing: 2,
+    fermenting: 3,
+    conditioning: 4,
+    packaging: 4, // legacy: shown as conditioning (2.3.0)
+    complete: 6,
+    archived: 7,
+}
+
+// Stats by status, of the chosen beverage: a tile filters the list below it, so
+// its number is what that list will hold.
+const stats = computed(() => {
+    const counted = beverageFilter.apply(batches.value)
+    const statusCounts = {
+        planning: 0,
+        brewing: 0,
+        fermenting: 0,
+        conditioning: 0,
+        packaging: 0,
+        complete: 0,
+        archived: 0,
+    }
+    
+    counted.forEach(batch => {
+        // A legacy `packaging` batch counts as conditioning (2.3.0).
+        const status = phaseOfStatus(batch.status) as keyof typeof statusCounts
+        if (status in statusCounts) {
+            statusCounts[status]++
+        }
+    })
+    
+    return {
+        ...statusCounts,
+        total: counted.length,
+        active: statusCounts.brewing + statusCounts.fermenting + statusCounts.conditioning,
+    }
+})
+
+// The status tiles of the stats row, in workflow order. Each one filters the
+// list to its status; the Total tile after them clears the filter.
+const statusTiles: { status: BatchStatus; label: string; icon: string; tone: string }[] = [
+    { status: 'planning', label: tx('Planning'), icon: 'lucide:clipboard-list', tone: 'bg-stage-planning/15 text-stage-planning' },
+    { status: 'brewing', label: tx('Brewing'), icon: 'lucide:flame', tone: 'bg-stage-brewing/15 text-stage-brewing' },
+    { status: 'fermenting', label: tx('Fermenting'), icon: 'lucide:test-tubes', tone: 'bg-stage-fermenting/15 text-stage-fermenting' },
+    { status: 'conditioning', label: tx('Conditioning'), icon: 'lucide:snowflake', tone: 'bg-stage-conditioning/15 text-stage-conditioning' },
+    { status: 'complete', label: tx('Complete'), icon: 'lucide:check-circle', tone: 'bg-stage-complete/15 text-stage-complete' },
+    { status: 'archived', label: tx('Archived'), icon: 'lucide:archive', tone: 'bg-neutral/15 text-neutral' },
+]
+
+// Filtered and sorted batches
+const filteredBatches = computed(() => {
+    let result = beverageFilter.apply(batches.value)
+
+    if (filterStatus.value !== 'all') {
+        result = result.filter(batch => phaseOfStatus(batch.status) === filterStatus.value)
+    }
+
+    if (searchQuery.value) {
+        result = result.filter(batch =>
+            matchesSearch(searchQuery.value, [batch.batch_name, batch.recipe?.name])
+        )
+    }
+
+    result = [...result].sort((a, b) => {
+        let comparison = 0
+
+        if (sortBy.value === 'name') {
+            comparison = shownName(a).localeCompare(shownName(b), uiLocale())
+        } else if (sortBy.value === 'date') {
+            const dateA = new Date(a.brew_date || a.created_at).getTime()
+            const dateB = new Date(b.brew_date || b.created_at).getTime()
+            comparison = dateA - dateB
+        } else if (sortBy.value === 'status') {
+            const statusA = statusOrder[a.status] || 999
+            const statusB = statusOrder[b.status] || 999
+            comparison = statusA - statusB
+        }
+
+        return sortOrder.value === 'asc' ? comparison : -comparison
+    })
+
+    return result
+})
+
+/** As the list shows it: the recipe's name for a batch an import called "Batch". */
+function shownName(batch: Batch) {
+    return batchDisplayName(batch) ?? tx('Batch')
+}
+
+const brewAgain = ref<Batch | null>(null)
+
+const toDelete = ref<Batch | null>(null)
+
+// The app's one date format, in the browser's locale (lib/dates).
+function formatDate(dateString: string | undefined) {
+    return formatAppDate(dateString, { empty: 'N/A' })
+}
+
+/**
+ * Days in the current stage, on the one definition the app now has
+ * (`composables/useBatchPhase.ts`), or null when there is no record of it.
+ *
+ * This was a copy of `BatchCard`'s version, down to the
+ * `fermentation_start_date` column that has never existed and the
+ * `brew_date || created_at` fallback that turned the badge into the age of the
+ * beer. The table cell now shows a dash rather than a fabricated number.
+ * Found in the conditioning review.
+ */
+function calculateDaysInStage(batch: Batch) {
+    return daysInCurrentPhase(batch)
+}
+
+const navigateTo = (path: string) => router.push(path)
+
+onMounted(async () => {
+    await fetchAll()
+})
+</script>
+
+<template>
+    <ListPage
+        title="Batches"
+        icon="lucide:flask-conical"
+        description="Track your brewing batches from planning to completion"
+        :count="`${filteredBatches.length} of ${plural(batches.length, 'batch', 'batches')}`"
+        :loading="loading"
+        loading-label="Loading batches…"
+        :error="error"
+        :empty="batches.length === 0"
+        :no-matches="filteredBatches.length === 0"
+        empty-icon="lucide:beer"
+        empty-title="No batches yet"
+        empty-description="Start your first brew by creating a batch from a recipe"
+        no-matches-title="No batches found"
+        no-matches-description="Try adjusting your search or filter criteria"
+        @clear-filters="clearFilters"
+    >
+        <template #actions>
+            <Button variant="outline" @click="navigateTo('/batches/timeline')">
+                <Icon name="lucide:gantt-chart" class="w-4 h-4 mr-2" />
+                Timeline
+            </Button>
+            <Button variant="outline" @click="navigateTo('/batches/record')">
+                <Icon name="lucide:printer" class="w-4 h-4 mr-2" />
+                Yearly record
+            </Button>
+            <Button v-if="!readOnly" @click="navigateTo('/batches/newBatch')">
+                <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
+                New Batch
+            </Button>
+        </template>
+
+        <!-- Stats overview: each status tile filters the list (click again to clear) -->
+        <template #stats>
+            <!-- Seven tiles: one row when they fit, else Total fills up the last one. -->
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 min-[1400px]:grid-cols-7">
+                <ListStatCard v-for="tile in statusTiles" :key="tile.status" :label="tile.label"
+                    :value="stats[tile.status]" :icon="tile.icon" :tone="tile.tone" interactive
+                    :active="filterStatus === tile.status"
+                    @select="filterStatus = filterStatus === tile.status ? 'all' : tile.status" />
+                <ListStatCard class="col-span-2 min-[1400px]:col-span-1"
+                    label="Total" :value="stats.total" icon="lucide:beer" interactive
+                    :active="filterStatus === 'all'" @select="filterStatus = 'all'" />
+            </div>
+        </template>
+
+        <template #toolbar>
+            <ListToolbar v-model:search="searchQuery" placeholder="Search batches...">
+                <!-- Beverage filter: only while more than one beverage is in the list -->
+                <Select v-if="showBeverage" v-model="selectedBeverage">
+                    <SelectTrigger class="w-full sm:w-[150px]" aria-label="Beverage" data-testid="beverage-type-filter">
+                        <SelectValue placeholder="Beverage" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="all">All beverages</SelectItem>
+                        <SelectItem v-for="option in beverageOptions" :key="option.value" :value="option.value">
+                            {{ option.label }}
+                        </SelectItem>
+                    </SelectContent>
+                </Select>
+                <Select v-model="filterStatus">
+                    <SelectTrigger class="w-full sm:w-[150px]" aria-label="Status">
+                        <SelectValue placeholder="Status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="all">All statuses</SelectItem>
+                        <SelectItem value="planning">Planning</SelectItem>
+                        <SelectItem value="brewing">Brewing</SelectItem>
+                        <SelectItem value="fermenting">Fermenting</SelectItem>
+                        <SelectItem value="conditioning">Conditioning</SelectItem>
+                        <SelectItem value="complete">Complete</SelectItem>
+                        <SelectItem value="archived">Archived</SelectItem>
+                    </SelectContent>
+                </Select>
+                <Select v-model="sortBy">
+                    <SelectTrigger class="w-full sm:w-[130px]" aria-label="Sort by">
+                        <SelectValue placeholder="Sort by" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="date">Date</SelectItem>
+                        <SelectItem value="name">Name</SelectItem>
+                        <SelectItem value="status">Status</SelectItem>
+                    </SelectContent>
+                </Select>
+                <template #end>
+                    <Button variant="outline" size="icon"
+                        :aria-label="sortOrder === 'asc' ? 'Sort ascending' : 'Sort descending'"
+                        :title="sortOrder === 'asc' ? 'Sort ascending' : 'Sort descending'"
+                        @click="sortOrder = sortOrder === 'asc' ? 'desc' : 'asc'">
+                        <Icon :name="sortOrder === 'asc' ? 'lucide:sort-asc' : 'lucide:sort-desc'" class="h-4 w-4" />
+                    </Button>
+                    <ListViewToggle v-model="viewMode" />
+                </template>
+            </ListToolbar>
+        </template>
+
+        <template v-if="!readOnly" #empty-action>
+            <Button @click="navigateTo('/batches/newBatch')">
+                <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
+                Create First Batch
+            </Button>
+        </template>
+
+            <!-- Table View -->
+            <!-- The count is in the page header now (#122). -->
+            <Card v-if="viewMode === 'table'">
+                <CardContent class="p-0">
+                    <Table class="phone-rows">
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Batch</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead>Size</TableHead>
+                                <TableHead>Brew Date</TableHead>
+                                <TableHead>Days</TableHead>
+                                <TableHead>OG</TableHead>
+                                <TableHead>FG</TableHead>
+                                <TableHead>ABV</TableHead>
+                                <TableHead class="text-right">Actions</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            <TableRow v-for="batch in filteredBatches" :key="batch.id"
+                                class="cursor-pointer hover:bg-muted/50"
+                                @click="navigateTo('/batches/' + batch.id)">
+                                <TableCell class="row-name font-medium">
+                                    <NuxtLink :to="`/batches/${batch.id}`" class="hover:text-primary hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-10 pointer-coarse:items-center" @click.stop>
+                                        {{ shownName(batch) }}
+                                    </NuxtLink>
+                                    <BeverageTypeBadge v-if="showBeverage" :type="batch.beverage_type" class="ml-1 font-normal" />
+                                    <!-- Who brewed it on this install (#444). -->
+                                    <div><OwnerBadge :owner="batch.owner" class="text-xs font-normal" /></div>
+                                </TableCell>
+                                <TableCell @click.stop>
+                                    <Badge :class="getBatchStatusColor(batch.status)"
+                                        class="text-xs cursor-pointer hover:opacity-80 transition-opacity"
+                                        :title="batch.status ? `Filter by ${batchStatusWord(batch.status)}` : undefined"
+                                        @click.stop="batch.status && (filterStatus = batch.status)">
+                                        {{ batch.status ? batchStatusWord(batch.status) : 'N/A' }}
+                                    </Badge>
+                                </TableCell>
+                                <TableCell>{{ batch.batch_size }}L</TableCell>
+                                <TableCell><span class="phone-label">Brew Date</span> {{ formatDate(batch.brew_date || batch.created_at) }}</TableCell>
+                                <TableCell>
+                                    <span class="phone-label">Days</span>
+                                    <span v-if="calculateDaysInStage(batch) !== null">
+                                        {{ calculateDaysInStage(batch) }}d
+                                    </span>
+                                    <span v-else class="text-muted-foreground">not recorded</span>
+                                </TableCell>
+                                <TableCell><span class="phone-label">OG</span> {{ batch.measured_og?.toFixed(3) || '-' }}</TableCell>
+                                <TableCell><span class="phone-label">FG</span> {{ batch.measured_fg?.toFixed(3) || '-' }}</TableCell>
+                                <TableCell><span class="phone-label">ABV</span> {{ batch.measured_abv == null ? '-' : `${batch.measured_abv.toFixed(1)}%` }}</TableCell>
+                                <TableCell class="row-menu text-right" @click.stop>
+                                    <BatchListMenu
+                                        :batch="batch" @brew-again="brewAgain = batch" @delete="toDelete = batch" />
+                                </TableCell>
+                            </TableRow>
+                        </TableBody>
+                    </Table>
+                </CardContent>
+            </Card>
+
+            <!-- Cards View -->
+            <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <BatchCard v-for="batch in filteredBatches" :key="batch.id" :batch="batch"
+                    :show-beverage-type="showBeverage"
+                    @brew-again="brewAgain = $event" @delete="toDelete = $event"
+                    @filter-status="filterStatus = $event" />
+            </div>
+
+        <template #dialogs>
+            <BrewAgainDialog
+                v-if="brewAgain" :open="true" :batch="brewAgain"
+                @update:open="(open: boolean) => { if (!open) brewAgain = null }" />
+            <BatchDeleteDialog
+                v-if="toDelete" :batch="toDelete" @close="toDelete = null" @deleted="toDelete = null" />
+        </template>
+    </ListPage>
+</template>
