@@ -1,0 +1,40 @@
+# Getting help with HoppyBrew
+
+HoppyBrew is a self-hosted hobby project. There is no paid support and no
+guaranteed response time, but questions and reports are welcome.
+
+HoppyBrew is maintained in spare time; issues are usually looked at about once
+a week, often at the weekend. Bugs with clear steps to reproduce come first.
+
+## Before you ask
+
+- **Setting it up**: [Install HoppyBrew](docs/install.md) goes step by step
+  through a PC, a Raspberry Pi, a NAS and a server, with nothing to build. To run the app from source instead, follow
+  [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md). Configuration is documented in
+  [`.env.example`](.env.example).
+- **Development**: [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md), including its
+  Troubleshooting section.
+- **Known problems and plans**: search the
+  [open and closed issues](https://github.com/boroylab/hoppybrew/issues?q=is%3Aissue)
+  first; your question may already have an answer.
+
+## Asking a question or reporting a bug
+
+Questions, ideas and "how do I…" are welcome as an
+[issue](https://github.com/boroylab/hoppybrew/issues/new/choose). What is planned is in the
+[roadmap](ROADMAP.md).
+
+Open an [issue](https://github.com/boroylab/hoppybrew/issues/new/choose) and pick
+the form that fits. For a bug it asks which version you run (at the bottom of
+Settings, or on the `/health` endpoint), how it is installed, what you did, what
+you expected and what happened instead. Leave out passwords,
+tokens and anything else private: issues are public.
+
+## Security problems
+
+Do **not** open a public issue. Follow [SECURITY.md](SECURITY.md).
+
+## Conduct
+
+Everyone taking part is expected to follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).

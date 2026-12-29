@@ -1,0 +1,147 @@
+<template>
+  <ListPage
+    title="Water Profiles"
+    icon="lucide:droplets"
+    description="The water you start with and the water you aim for, sorted by what it does to the beer"
+    :count="`${filteredProfiles.length} of ${plural(profiles.length, 'profile')}`"
+    :loading="loading"
+    loading-label="Loading water profiles…"
+    :error="error"
+    :empty="profiles.length === 0"
+    :no-matches="filteredProfiles.length === 0"
+    empty-icon="lucide:droplets"
+    empty-title="No water profiles yet"
+    empty-description="Add your tap water or a target profile to get started"
+    no-matches-title="No water profiles match"
+    no-matches-description="There are no profiles of this type yet."
+    @clear-filters="filterType = null"
+  >
+    <template v-if="!readOnly" #actions>
+      <Button @click="openCreateDialog">
+        <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
+        New Profile
+      </Button>
+    </template>
+
+    <!-- A refused delete: said above the table, which stays (#626). -->
+    <template #notices>
+      <p
+        v-if="actionError"
+        role="alert"
+        data-testid="action-error"
+        class="text-sm text-destructive"
+      >
+        {{ actionError }}
+      </p>
+    </template>
+
+    <!-- Filter Tabs -->
+    <template #toolbar>
+      <Tabs v-model="tab" class="w-full">
+        <TabsList>
+          <TabsTrigger value="all">All Profiles</TabsTrigger>
+          <TabsTrigger value="source">Source Water</TabsTrigger>
+          <TabsTrigger value="target">Target Profiles</TabsTrigger>
+        </TabsList>
+      </Tabs>
+    </template>
+
+    <template v-if="!readOnly" #empty-action>
+      <Button @click="openCreateDialog">
+        <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
+        Create First Profile
+      </Button>
+    </template>
+
+    <ProfileKindList :groups="list.groups" @open="viewProfile" @edit="editProfile" @delete="deleteProfile">
+      <template #picture="{ profile }">
+        <WaterBalanceBars :sulfate="profile.sulfate" :chloride="profile.chloride" :max="list.max" />
+      </template>
+    </ProfileKindList>
+
+    <template #dialogs>
+      <WaterProfileFormDialog
+        v-model:open="dialogOpen"
+        :form="formData"
+        :is-editing="isEditing"
+        :saving="saving"
+        :error="formError"
+        @save="saveProfile"
+      />
+
+      <WaterProfileViewDialog
+        v-model:open="viewDialogOpen"
+        v-model:style-key="selectedStyleKey"
+        :profile="selectedProfile"
+        :style-targets="styleTargets"
+        :target="selectedTarget"
+      />
+
+      <ConfirmDialog ref="confirmDialog" />
+    </template>
+  </ListPage>
+</template>
+
+<script setup lang="ts">
+/**
+ * Water Profiles.
+ *
+ * Split into components (components/profiles/water/) and composables (#66):
+ * `useWaterProfilesPage` holds the list, the filter, the dialogs and the
+ * actions; the pure helpers are in `waterProfilePage.ts`. Laid out by the
+ * shared list-page scaffold (#122).
+ */
+import { computed, ref } from 'vue'
+import { plural } from '~/lib/plural'
+import { Button } from '@/components/ui/button'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import ListPage from '@/components/list/ListPage.vue'
+import ProfileKindList from '@/components/profiles/ProfileKindList.vue'
+import WaterBalanceBars from '@/components/profiles/water/WaterBalanceBars.vue'
+import WaterProfileFormDialog from '@/components/profiles/water/WaterProfileFormDialog.vue'
+import WaterProfileViewDialog from '@/components/profiles/water/WaterProfileViewDialog.vue'
+import { waterList } from '@/composables/profileLists'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { useWaterProfilesPage } from '@/composables/useWaterProfilesPage'
+import { useCurrentUser } from '@/composables/useCurrentUser'
+
+// A viewer may only read: no button that the server would refuse.
+const { readOnly } = useCurrentUser()
+
+const confirmDialog = ref<InstanceType<typeof ConfirmDialog> | null>(null)
+const {
+  profiles,
+  loading,
+  error,
+  formError,
+  actionError,
+  dialogOpen,
+  viewDialogOpen,
+  saving,
+  isEditing,
+  selectedProfile,
+  filterType,
+  filteredProfiles,
+  styleTargets,
+  selectedStyleKey,
+  selectedTarget,
+  formData,
+  openCreateDialog,
+  viewProfile,
+  editProfile,
+  saveProfile,
+  deleteProfile,
+} = useWaterProfilesPage({ ask: async (question) => (await confirmDialog.value?.ask(question)) ?? false })
+
+const list = computed(() => waterList(filteredProfiles.value))
+
+// The tabs follow the filter both ways, so Clear filters shows "All Profiles"
+// again and a tab picked with the arrow keys filters too (it only changed on
+// a click before).
+const tab = computed({
+  get: () => filterType.value ?? 'all',
+  set: (value: string) => {
+    filterType.value = value === 'source' || value === 'target' ? value : null
+  },
+})
+</script>

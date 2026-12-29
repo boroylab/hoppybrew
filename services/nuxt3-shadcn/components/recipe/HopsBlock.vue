@@ -1,0 +1,278 @@
+<template>
+  <div class="bg-card rounded-lg border border-border p-6 shadow-sm">
+    <div class="flex items-center justify-between mb-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-lg bg-hop/15 flex items-center justify-center">
+          <Icon name="lucide:hop" class="w-5 h-5 text-hop" />
+        </div>
+        <div>
+          <h3 class="text-lg font-semibold text-card-foreground">Hops</h3>
+          <span class="text-sm text-muted-foreground">
+            {{ hops.length }} addition{{ hops.length !== 1 ? 's' : '' }}
+          </span>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap justify-end">
+        <div v-if="showLinkingControls" class="flex items-center gap-2">
+          <Badge v-if="linkedCount > 0" variant="outline" class="text-good border-good/40">
+            <Icon name="lucide:link" class="w-3 h-3 mr-1" />
+            {{ linkedCount }} linked
+          </Badge>
+          <!-- "Unlinked" only when there is stock to link to: on an install
+               without stock items it pointed at nothing. -->
+          <Badge
+            v-if="hasStock && unlinkedCount > 0" variant="outline" class="text-warn border-warn/40"
+            title="Not linked to an inventory item" data-testid="unlinked-badge-hops">
+            <Icon name="lucide:unlink" class="w-3 h-3 mr-1" />
+            {{ unlinkedCount }} unlinked
+          </Badge>
+        </div>
+        <Button
+          v-if="editable" variant="outline" size="sm" class="min-h-10"
+          data-testid="ingredient-add-hop" @click="emit('add')">
+          <Icon name="lucide:plus" class="w-4 h-4 mr-1" />
+          Add hop
+        </Button>
+      </div>
+    </div>
+
+    <div class="space-y-2">
+      <p v-if="!hops.length" class="text-sm text-muted-foreground py-2">
+        No hops yet.
+      </p>
+      <div v-for="(hop, index) in sortedHops" :key="hop.id || index"
+        class="relative flex items-stretch rounded-lg border transition-colors" :class="[
+          getLinkedItem(hop)
+            ? 'border-good/40 bg-good/10'
+            : 'border-border bg-muted/30 hover:bg-muted/50'
+        ]">
+        <!-- Use/timing indicator -->
+        <div class="w-2 rounded-l-lg flex-shrink-0" :style="{ backgroundColor: getUseColor(hop.use) }" />
+
+        <div class="flex-1 p-3 flex items-center gap-3">
+          <!-- Main info -->
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-medium text-card-foreground">
+                {{ hop.name || 'Unnamed Hop' }}
+              </span>
+              <Badge v-if="hop.type" variant="secondary" class="text-xs bg-hop/15 text-foreground">
+                {{ tx(hop.type || '') }}
+              </Badge>
+              <Badge v-if="hop.form" variant="secondary" class="text-xs bg-neutral/15 text-foreground">
+                {{ tx(hop.form || '') }}
+              </Badge>
+            </div>
+
+            <!-- Linked inventory item info -->
+            <div v-if="getLinkedItem(hop)" class="mt-1 flex items-center gap-2 text-xs">
+              <Icon name="lucide:link" class="w-3 h-3 text-good" />
+              <NuxtLink
+                :to="`/inventory/manage?category=hop&search=${encodeURIComponent(getLinkedItem(hop)?.name || '')}`"
+                class="text-good hover:underline font-medium">
+                {{ getLinkedItem(hop)?.name }}
+              </NuxtLink>
+              <span
+                v-if="getLinkedItem(hop)?.current_stock !== undefined && getLinkedItem(hop)?.current_stock !== null"
+                class="text-muted-foreground"
+              >
+                • {{ formatStockQuantity(getLinkedItem(hop)?.current_stock, getLinkedItem(hop)?.current_stock_unit || getLinkedItem(hop)?.default_unit) }}
+              </span>
+            </div>
+
+            <!-- Recipe hop details -->
+            <div class="mt-1 flex items-center gap-3 text-sm text-muted-foreground flex-wrap">
+              <span v-if="hop.origin" class="flex items-center gap-1">
+                <Icon name="lucide:map-pin" class="w-3 h-3" />
+                {{ hop.origin }}
+              </span>
+              <span v-if="hop.alpha" class="flex items-center gap-1">
+                <Icon name="lucide:activity" class="w-3 h-3" />
+                {{ hop.alpha }}% α
+              </span>
+              <span v-if="hop.use" class="flex items-center gap-1 font-medium">
+                <Icon name="lucide:clock" class="w-3 h-3" />
+                {{ tx(hop.use || '') }}
+              </span>
+              <span v-if="hop.time != null" class="flex items-center gap-1">
+                {{ isDryHop(hop.use) ? dryHopText(hop) : formatTime(hop.time, hop.display_time) }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Amount -->
+          <div class="text-right flex-shrink-0">
+            <div class="font-semibold text-card-foreground">
+              {{ formatAmount(hop.amount, hop.display_amount) }}
+            </div>
+            <div v-if="hop.ibu_contribution" class="text-sm text-muted-foreground">
+              {{ hop.ibu_contribution.toFixed(1) }} IBU
+            </div>
+          </div>
+
+          <!-- Link button -->
+          <Button
+v-if="showLinkingControls" :aria-label="tx('Link {0}', [hop.name])" variant="ghost" size="icon"
+            class="flex-shrink-0"
+            :class="getLinkedItem(hop) ? 'text-good' : 'text-muted-foreground'" @click="openLinkDialog(hop)">
+            <Icon :name="getLinkedItem(hop) ? 'lucide:link' : 'lucide:link-2'" class="w-4 h-4" />
+          </Button>
+          <RecipeIngredientRowActions
+            v-if="editable" :name="hop.name" :test-id="`hop-${hop.id}`"
+            @edit="emit('edit', hop)" @remove="emit('remove', hop)" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Summary -->
+    <div class="mt-4 pt-4 border-t border-border">
+      <div class="flex justify-between text-sm">
+        <span class="text-muted-foreground">Total Hops:</span>
+        <span class="font-medium text-card-foreground">{{ totalAmount.toFixed(1) }} g</span>
+      </div>
+      <div v-if="totalIbu > 0" class="flex justify-between text-sm mt-1">
+        <span class="text-muted-foreground">Total IBU:</span>
+        <span class="font-medium text-card-foreground">{{ totalIbu.toFixed(1) }}</span>
+      </div>
+    </div>
+
+    <!-- Link dialog -->
+    <IngredientLinkDialog v-model:open="linkDialogOpen" ingredient-type="hop" :recipe-name="selectedHop?.name || ''"
+      :current-link-id="selectedHop?.stock_item_id ?? null" @link="handleLink" @unlink="handleUnlink"
+      @create-new="handleCreateNew" />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { formatStockQuantity } from '@/composables/inventoryManage'
+import type { RecipeHop as Hop } from '~/types/recipe'
+import type { LinkedStockItem } from '~/types/inventory'
+import { dryHopText, hopTime, isDryHop } from '@/lib/hopTime'
+import { tx } from '@/lib/translate'
+
+interface Props {
+  hops: Hop[]
+  showLinkingControls?: boolean
+  linkedItems?: Map<number, LinkedStockItem>
+  /** Is there any stock item to link to? Without one, no "unlinked" count. */
+  hasStock?: boolean
+  /** Add, edit and remove controls: a writer editing the recipe. */
+  editable?: boolean
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  showLinkingControls: false,
+  editable: false,
+  hasStock: true,
+  linkedItems: () => new Map()
+})
+
+const emit = defineEmits<{
+  (e: 'link', hopId: number, stockItemId: number): void
+  (e: 'unlink', hopId: number): void
+  (e: 'create-new', hop: Hop): void
+  (e: 'add'): void
+  (e: 'edit', row: Hop): void
+  (e: 'remove', row: Hop): void
+}>()
+
+// Link dialog state
+const linkDialogOpen = ref(false)
+const selectedHop = ref<Hop | null>(null)
+
+// Sort hops by time (boil time descending for traditional order), and the dry
+// hops last: their time is days.
+const sortedHops = computed(() => {
+  return [...props.hops].sort(
+    (a, b) =>
+      Number(isDryHop(a.use)) - Number(isDryHop(b.use)) || (hopTime(b) || 0) - (hopTime(a) || 0)
+  )
+})
+
+// Calculate total amount
+const totalAmount = computed(() => {
+  return props.hops.reduce((total, hop) => {
+    return total + (hop.amount || 0)
+  }, 0)
+})
+
+// Calculate total IBU (if provided)
+const totalIbu = computed(() => {
+  return props.hops.reduce((total, hop) => {
+    return total + (hop.ibu_contribution || 0)
+  }, 0)
+})
+
+// Count linked/unlinked items
+const linkedCount = computed(() => {
+  return props.hops.filter(h => h.stock_item_id || props.linkedItems.has(h.id || 0)).length
+})
+
+const unlinkedCount = computed(() => {
+  return props.hops.length - linkedCount.value
+})
+
+// Get linked inventory item for a hop (keyed by recipe ingredient id)
+const getLinkedItem = (hop: Hop | null): LinkedStockItem | undefined => {
+  if (!hop) return undefined
+
+  if (hop.id && props.linkedItems.has(hop.id)) {
+    return props.linkedItems.get(hop.id)
+  }
+
+  return undefined
+}
+
+// One hop green, stronger the later the hops go in: late and dry hops carry
+// the aroma. The use itself is written beside it.
+const getUseColor = (use?: string): string => {
+  if (!use) return 'hsl(var(--border))'
+  const lowerUse = use.toLowerCase()
+  const early = lowerUse.includes('first wort') || lowerUse.includes('boil')
+  return early ? 'hsl(var(--hop) / 0.55)' : 'hsl(var(--hop))'
+}
+
+// Format amount display
+const formatAmount = (amount?: number, displayAmount?: string) => {
+  if (displayAmount) return displayAmount
+  if (amount) return `${amount.toFixed(1)} g`
+  return '0 g'
+}
+
+// Format time display
+const formatTime = (time?: number, displayTime?: string) => {
+  if (displayTime) return displayTime
+  if (time !== undefined && time !== null) {
+    if (time === 0) return tx('Flameout')
+    return tx('{0} min', [time])
+  }
+  return ''
+}
+
+// Open link dialog
+const openLinkDialog = (hop: Hop) => {
+  selectedHop.value = hop
+  linkDialogOpen.value = true
+}
+
+// Handle link
+const handleLink = (stockItemId: number) => {
+  if (selectedHop.value?.id) {
+    emit('link', selectedHop.value.id, stockItemId)
+  }
+}
+
+// Handle unlink
+const handleUnlink = () => {
+  if (selectedHop.value?.id) {
+    emit('unlink', selectedHop.value.id)
+  }
+}
+
+// Handle create new
+const handleCreateNew = () => {
+  if (selectedHop.value) {
+    emit('create-new', selectedHop.value)
+  }
+}
+</script>

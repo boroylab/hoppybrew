@@ -1,0 +1,143 @@
+<script setup lang="ts">
+/**
+ * What the packaging sheet says about a cider that was stabilised or
+ * back-sweetened (docs/beverage-types.md). It adds no field and sends
+ * nothing: the save is the sheet's, unchanged.
+ *
+ * - **The final ABV.** The alcohol was made before the sweetener went in, so
+ *   "OG minus FG" understates it once the FG includes the sweetener. With
+ *   the ABV box left empty the server stores the final ABV instead
+ *   (`record_packaging`). This says which figure that will be: the server's
+ *   own (`batch.finishing`), which holds while the OG in the sheet is the
+ *   batch's, and the FG leaves as much fermented since the sweetening. With
+ *   others typed it says the figure is worked out on the
+ *   save; no ABV formula lives in the browser (#428). A figure already in
+ *   the ABV box (typed, or from another program) is stored as it is, so the note offers to empty the box.
+ * - **The warning.** A fermentable sweetener in a cider that was not
+ *   stabilised, or was stabilised without sorbate, said before the save; the
+ *   server says it again in the save's own warnings. (What priming would do
+ *   to the cider is said beside the carbonation choice:
+ *   PackagingCarbonationFields.vue.)
+ *
+ * Draws nothing for a beer, or for a cider with nothing to say.
+ */
+import { computed } from 'vue'
+import { Button } from '@/components/ui/button'
+import type { PackagingRaw } from '@/composables/packagingSheet'
+import { parseGravity, stabilisedWording, type BatchFinishing } from '@/lib/finishing'
+import { fromServer } from '@/lib/translateServer'
+
+const props = defineProps<{
+  finishing?: BatchFinishing | null
+  raw: PackagingRaw
+  /** The batch's stored OG, which the server's two ABVs were counted from. */
+  measuredOg?: number | null
+}>()
+
+const typedOg = computed(() => parseGravity(props.raw.measured_og))
+/** Whether the FG in the sheet says more, or less, has fermented since than the server counted. */
+const otherFg = computed(() => {
+  const fg = parseGravity(props.raw.measured_fg)
+  const after = props.finishing?.gravity_after
+  if (fg == null || after == null) return false
+  const counted = Math.min(props.finishing?.gravity_since ?? after, after)
+  return Math.abs(Math.min(fg, after) - counted) >= 0.00005
+})
+/** The server's ABVs, while the gravities in the sheet are the ones they were counted from. */
+const abv = computed(() => {
+  const given = props.finishing
+  if (given?.fermented_abv == null || given.final_abv == null) return null
+  if (typedOg.value == null || props.measuredOg == null) return null
+  if (Math.abs(typedOg.value - props.measuredOg) >= 0.00005 || otherFg.value) return null
+  return { fermented: given.fermented_abv, final: given.final_abv }
+})
+/** Another OG or FG is typed: the save works the final ABV out from it. */
+const onSave = computed(
+  () => !abv.value && typedOg.value != null && props.finishing?.gravity_before != null
+)
+/**
+ * What the ABV box holds, as the note names it: a stored figure comes back
+ * with all its decimals, so a number is shown to two. Empty when the box is.
+ */
+const heldAbv = computed(() => {
+  const held = String(props.raw.measured_abv ?? '').trim()
+  if (held === '') return ''
+  const number = Number(held.replace(',', '.'))
+  return Number.isFinite(number) ? String(Math.round(number * 100) / 100) : held
+})
+/**
+ * The box is the sheet's (`raw`, which the fields above write to as well):
+ * emptied, the save stores the final ABV. It is the brewer's to do, because
+ * a figure typed there on purpose (a lab's) must not be dropped for him.
+ */
+function clearAbv() {
+  props.raw.measured_abv = ''
+}
+</script>
+
+<template>
+  <div
+    v-if="finishing && (finishing.back_sweetened || finishing.warning)"
+    class="space-y-2"
+    data-testid="packaging-finishing"
+  >
+    <p
+      v-if="finishing.warning"
+      class="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 p-3 text-sm text-foreground"
+      role="alert"
+      data-testid="packaging-refermentation-warning"
+    >
+      <Icon name="mdi:alert" class="mt-0.5 h-4 w-4 shrink-0" />
+      <span>{{ fromServer(finishing.warning) }}</span>
+    </p>
+    <div
+      v-if="finishing.back_sweetened && (abv || onSave)"
+      class="rounded-md border bg-muted/40 p-3 text-sm"
+      :data-testid="abv ? 'packaging-final-abv' : 'packaging-final-abv-on-save'"
+    >
+      <p>
+        This cider was back-sweetened{{ finishing.stabilised ? ` and ${stabilisedWording(finishing)}` : '' }}<template
+          v-if="abv"
+        >: the fermentation made
+          <span class="font-semibold tabular-nums">{{ abv.fermented.toFixed(1) }} %</span><template
+            v-if="finishing.refermented_abv"
+          >, and with what was added and what has fermented since, the final ABV is </template><template
+            v-else
+          >, and what was added leaves a final ABV of </template>
+          <span class="font-semibold tabular-nums">{{ abv.final.toFixed(1) }} %</span></template>.
+        <template v-if="heldAbv">
+          The ABV box above holds {{ heldAbv }} %, and that is stored as it is.
+        </template>
+        <template v-else-if="abv">
+          Leave the ABV box empty and that is what is stored; the OG and FG alone would understate
+          it, because the FG now includes the sweetener.
+        </template>
+        <template v-else>
+          Leave the ABV box empty and the save works out its final ABV: from the OG above down to
+          the gravity before sweetening ({{ finishing.gravity_before!.toFixed(3) }}), thinned by
+          what was added, plus what has fermented since.
+        </template>
+      </p>
+      <Button
+        v-if="heldAbv"
+        type="button"
+        variant="outline"
+        size="sm"
+        class="mt-2 min-h-11 !px-3"
+        data-testid="packaging-final-abv-clear"
+        @click="clearAbv"
+      >
+        Empty the box, to store the final ABV
+      </Button>
+    </div>
+    <p
+      v-else-if="finishing.back_sweetened"
+      class="rounded-md border bg-muted/40 p-3 text-sm"
+      data-testid="packaging-final-abv-missing"
+    >
+      This cider was back-sweetened. Its final ABV needs the measured OG above and the gravity
+      before sweetening (on the Back-sweeten step); without them the ABV is worked out from the
+      OG and FG, which understates it.
+    </p>
+  </div>
+</template>

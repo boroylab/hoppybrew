@@ -1,0 +1,590 @@
+"""Per-device calibration through the API and the ingest path.
+
+Two iSpindels floating in wort of OG 1.060 can read 1.078
+and 1.080 on the firmware's default polynomial. These tests drive the brewer's
+fix end to end -- tell HoppyBrew "this reading is 1.060", have new readings
+come in calibrated, and recompute the ones already stored.
+"""
+
+import itertools
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import Database.Models as models
+from modules.unit_conversions import plato_to_sg
+
+INGEST = "/ingest/ispindel"
+DEFAULT = "-0.00031*tilt^2+0.557*tilt-14.054"
+TILT_A = 61.97405  # a hydrometer floating in the wort
+
+_SEQUENCE = itertools.count(1)
+
+
+def _make_batch(client):
+    number = next(_SEQUENCE)
+    recipe = client.post(
+        "/recipes",
+        json={
+            "name": f"Calibration test IPA {number}",
+            "version": 1,
+            "type": "All Grain",
+            "brewer": "Test Brewer",
+            "batch_size": 50.0,
+            "boil_size": 59.0,
+            "boil_time": 60,
+            "og": 1.060,
+            "fg": 1.015,
+        },
+    )
+    assert recipe.status_code == 201, recipe.text
+    resp = client.post(
+        "/batches",
+        json={
+            "recipe_id": recipe.json()["id"],
+            "batch_name": f"Calibration test batch {number}",
+            "batch_number": 900 + number,
+            "batch_size": 50.0,
+            "brewer": "Test Brewer",
+            "brew_date": datetime(2026, 12, 6, 12, 0, 0).isoformat(),
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+def _make_device(client, batch_id):
+    resp = client.post(
+        "/devices",
+        json={
+            "name": "Hydrometer 1 - Fermenter A",
+            "device_type": "ispindel",
+            "batch_id": batch_id,
+            "is_active": True,
+            "calibration_data": {"polynomial": DEFAULT, "output": "plato", "temp_units": "C"},
+            "configuration": {"gravity_unit": "plato", "min_interval_seconds": 0},
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"], resp.json()["token"]
+
+
+def _plato(tilt):
+    return -0.00031 * tilt**2 + 0.557 * tilt - 14.054
+
+
+def _body(token, tilt, **overrides):
+    """What the firmware posts: its own gravity, in Plato, from its polynomial."""
+    body = {
+        "name": "iSpindel_1",
+        "ID": 6182275,
+        "token": token,
+        "angle": tilt,
+        "temperature": 17.0,
+        "temp_units": "C",
+        "battery": 4.1,
+        "gravity": _plato(tilt),
+        "interval": 900,
+        "RSSI": -60,
+    }
+    body.update(overrides)
+    return body
+
+
+def _stored(db_session, device_id, when, tilt, batch_id):
+    """A reading as the ingest path stored it before any calibration existed."""
+    reading = models.FermentationReadings(
+        batch_id=batch_id,
+        device_id=device_id,
+        source="device",
+        timestamp=when,
+        gravity=plato_to_sg(_plato(tilt)),
+        temperature=17.0,
+        raw={"angle": tilt, "gravity_received": _plato(tilt), "gravity_unit": "plato"},
+    )
+    db_session.add(reading)
+    db_session.commit()
+    return reading
+
+
+@pytest.fixture(autouse=True)
+def _ticking_clock(monkeypatch):
+    """A minute per ingest, so two posts in one test never share a second.
+
+    The per-device unique index is on (device_id, timestamp) to the second;
+    without this, a fast test machine turns the second post into a duplicate.
+    """
+    start = datetime(2026, 12, 7, 17, 0, tzinfo=timezone.utc)
+    clock = (start + timedelta(minutes=i) for i in itertools.count())
+    monkeypatch.setattr("api.endpoints.device_ingest.utcnow", lambda: next(clock))
+
+
+@pytest.fixture
+def floating(client, db_session):
+    """A device on a batch with one reading floating in 1.060 wort."""
+    batch_id = _make_batch(client)
+    device_id, token = _make_device(client, batch_id)
+    resp = client.post(INGEST, json=_body(token, TILT_A))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["gravity"] == pytest.approx(1.0798, abs=1e-4)
+    return batch_id, device_id, token
+
+
+def test_no_calibration_reports_the_device_polynomial(client, floating):
+    _, device_id, _ = floating
+    body = client.get(f"/devices/{device_id}/calibration").json()
+    assert body["fit"] is None
+    assert body["device_polynomial"] == DEFAULT
+    assert body["device_polynomial_unit"] == "plato"
+
+
+def test_one_point_from_the_latest_reading(client, db_session, floating):
+    """The brewer's flow: "what it reads now is 1.060"."""
+    _, device_id, _ = floating
+    resp = client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"from_latest_reading": True, "gravity_sg": 1.060, "note": "OG"}]},
+    )
+    assert resp.status_code == 200, resp.text
+    fit = resp.json()["fit"]
+    assert fit["method"] == "scaled"
+    assert fit["warning"] == "one_point"
+    assert fit["base_polynomial"] == DEFAULT
+    assert fit["formula"].startswith("Plato = ")
+    [point] = fit["points"]
+    assert point["angle"] == pytest.approx(TILT_A)
+    assert point["source"] == "latest_reading"
+    assert point["reading_id"] is not None
+    assert point["note"] == "OG"
+    assert point["predicted_sg"] == pytest.approx(1.060, abs=1e-9)
+    assert point["residual_sg"] == pytest.approx(0.0, abs=1e-9)
+
+    # The device's own polynomial is still on record beside the fit.
+    device = db_session.get(models.Device, device_id)
+    db_session.refresh(device)
+    assert device.calibration_data["polynomial"] == DEFAULT
+    assert device.calibration_data["fit"]["method"] == "scaled"
+
+
+def test_new_readings_are_calibrated(client, db_session, floating):
+    _, device_id, token = floating
+    client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"angle": TILT_A, "gravity_sg": 1.060}]},
+    )
+    resp = client.post(INGEST, json=_body(token, TILT_A - 0.5))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["gravity"] == pytest.approx(1.0591, abs=2e-4)
+
+    reading = (
+        db_session.query(models.FermentationReadings)
+        .filter_by(device_id=device_id)
+        .order_by(models.FermentationReadings.id.desc())
+        .first()
+    )
+    assert reading.raw["calibrated"] is True
+    # What the device sent is kept as sent.
+    assert reading.raw["gravity_received"] == pytest.approx(_plato(TILT_A - 0.5))
+    assert reading.temperature == pytest.approx(17.0)
+
+
+def test_one_point_does_not_make_a_beer_look_finished(client, db_session, floating):
+    """20 points to go read 1.008, also with a calibration saved before (#334)."""
+    _, device_id, token = floating
+    points = {"points": [{"angle": 62.0, "gravity_sg": 1.060}]}
+    client.put(f"/devices/{device_id}/calibration", json=points)
+    # Its tilt in a beer of 1.020, at 25 degrees in water.
+    sent = client.post(INGEST, json=_body(token, 37.75)).json()
+    assert sent["gravity"] == pytest.approx(1.020, abs=0.001)
+
+    device = db_session.get(models.Device, device_id)
+    db_session.refresh(device)
+    fit = device.calibration_data["fit"]
+    shifted = [-18.6, 0.557, -0.00031, 0.0]
+    device.calibration_data = {
+        **device.calibration_data, "fit": {**fit, "method": "offset", "coefficients": shifted}
+    }
+    db_session.commit()
+    again = client.post(INGEST, json=_body(token, 37.75)).json()
+    assert again["gravity"] == pytest.approx(sent["gravity"], abs=1e-6)
+    shown = client.get(f"/devices/{device_id}/calibration").json()["fit"]
+    assert shown["method"] == "scaled"
+
+
+def test_without_a_calibration_ingest_is_unchanged(client, db_session, floating):
+    _, device_id, token = floating
+    resp = client.post(INGEST, json=_body(token, 55.0))
+    assert resp.json()["gravity"] == pytest.approx(plato_to_sg(_plato(55.0)))
+    reading = (
+        db_session.query(models.FermentationReadings)
+        .filter_by(device_id=device_id)
+        .order_by(models.FermentationReadings.id.desc())
+        .first()
+    )
+    assert "calibrated" not in reading.raw
+
+
+def test_flat_readings_are_still_stored(client, floating):
+    _, device_id, token = floating
+    client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"angle": TILT_A, "gravity_sg": 1.060}]},
+    )
+    resp = client.post(INGEST, json=_body(token, 89.3))
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "stored"
+
+
+def test_latest_reading_lying_flat_is_refused(client, floating):
+    _, device_id, token = floating
+    client.post(INGEST, json=_body(token, 89.3))
+    resp = client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"from_latest_reading": True, "gravity_sg": 1.060}]},
+    )
+    assert resp.status_code == 422
+    assert "lying flat" in resp.json()["detail"]
+
+
+def test_latest_reading_needs_a_reading(client):
+    batch_id = _make_batch(client)
+    device_id, _ = _make_device(client, batch_id)
+    resp = client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"from_latest_reading": True, "gravity_sg": 1.060}]},
+    )
+    assert resp.status_code == 422
+    assert "no reading" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [],
+        [{"gravity_sg": 1.060}],
+        [{"angle": 91, "gravity_sg": 1.060}],
+        [{"angle": 60, "gravity_sg": 14.7}],
+        [{"angle": 60, "gravity_sg": 1.06}, {"angle": 60, "gravity_sg": 1.05}],
+        [{"angle": "nan", "gravity_sg": 1.06}],
+        [{"angle": True, "gravity_sg": 1.06}],
+    ],
+)
+def test_bad_points_are_refused(client, floating, points):
+    _, device_id, _ = floating
+    resp = client.put(f"/devices/{device_id}/calibration", json={"points": points})
+    assert resp.status_code == 422, resp.text
+    assert client.get(f"/devices/{device_id}/calibration").json()["fit"] is None
+
+
+def test_unknown_device_is_404(client):
+    assert client.get("/devices/9999/calibration").status_code == 404
+    assert client.put(
+        "/devices/9999/calibration", json={"points": [{"angle": 60, "gravity_sg": 1.06}]}
+    ).status_code == 404
+    assert client.delete("/devices/9999/calibration").status_code == 404
+    assert client.post("/devices/9999/calibration/apply").status_code == 404
+
+
+def test_two_and_three_points(client, floating):
+    _, device_id, _ = floating
+    two = client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"angle": 25.0, "gravity_sg": 1.000}, {"angle": TILT_A, "gravity_sg": 1.060}]},
+    ).json()["fit"]
+    assert two["method"] == "linear" and two["unit"] == "sg"
+    three = client.put(
+        f"/devices/{device_id}/calibration",
+        json={
+            "points": [
+                {"angle": 25.0, "gravity_sg": 1.000},
+                {"angle": 45.0, "gravity_sg": 1.030},
+                {"angle": TILT_A, "gravity_sg": 1.060},
+            ]
+        },
+    ).json()["fit"]
+    assert three["method"] == "quadratic"
+    assert len(three["points"]) == 3
+    assert all(abs(p["residual_sg"]) < 1e-9 for p in three["points"])
+    assert three["warning"] is None
+    assert three["latest_tilt"] == pytest.approx(TILT_A)
+
+
+def test_apply_recomputes_stored_readings_and_is_idempotent(client, db_session, floating):
+    batch_id, device_id, _ = floating
+    base = datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc)
+    older = [_stored(db_session, device_id, base + timedelta(minutes=15 * i), TILT_A - i, batch_id) for i in range(3)]
+    manual = models.FermentationReadings(
+        batch_id=batch_id, source="manual", timestamp=base, gravity=1.061, ph=5.2
+    )
+    no_angle = models.FermentationReadings(
+        batch_id=batch_id, device_id=device_id, source="device",
+        timestamp=base + timedelta(hours=2), gravity=1.07, raw={"battery": 4.0},
+    )
+    db_session.add_all([manual, no_angle])
+    db_session.commit()
+
+    client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"angle": TILT_A, "gravity_sg": 1.060}]},
+    )
+    first = client.post(f"/devices/{device_id}/calibration/apply", json={"batch_id": batch_id})
+    assert first.status_code == 200, first.text
+    # The fixture's ingested reading plus the three stored; the one without a
+    # tilt is skipped, the manual one is not this device's.
+    assert first.json() == {
+        "updated": 4, "changed": 4, "batches": 1, "kept": 0, "skipped": 1, "calibrated": True,
+    }
+
+    for reading in older:
+        db_session.refresh(reading)
+        assert reading.raw["calibrated"] is True
+    db_session.refresh(older[0])
+    assert older[0].gravity == pytest.approx(1.060, abs=1e-9)
+    db_session.refresh(manual)
+    db_session.refresh(no_angle)
+    assert manual.gravity == 1.061 and manual.ph == 5.2
+    assert no_angle.gravity == 1.07
+
+    gravities = [r.gravity for r in older]
+    second = client.post(f"/devices/{device_id}/calibration/apply", json={"batch_id": batch_id})
+    assert second.json()["updated"] == 4
+    assert second.json()["changed"] == 0
+    for reading in older:
+        db_session.refresh(reading)
+    assert [r.gravity for r in older] == pytest.approx(gravities)
+
+
+def test_a_dry_run_says_what_would_change_and_changes_nothing(client, db_session, floating):
+    """#439: without a batch every beer the device measured changes, finished ones too."""
+    batch_id, device_id, _ = floating
+    first = db_session.get(models.Batches, batch_id)
+    older = models.Batches(
+        recipe_id=first.recipe_id, batch_name="Older", batch_number=99, batch_size=20.0,
+        brewer="Tester", brew_date=first.brew_date, status="complete",
+    )
+    db_session.add(older)
+    db_session.commit()
+    base = datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc)
+    rows = [
+        _stored(db_session, device_id, base + timedelta(hours=i), TILT_A, batch)
+        for i, batch in enumerate((batch_id, older.id, older.id))
+    ]
+    sent = [row.gravity for row in rows]
+    client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"angle": TILT_A, "gravity_sg": 1.060}]},
+    )
+    said = client.post(f"/devices/{device_id}/calibration/apply", json={"dry_run": True}).json()
+    # The fixture's own reading, sent before there was a calibration, is one too.
+    assert (said["updated"], said["changed"], said["batches"]) == (4, 4, 2)
+    db_session.expire_all()
+    assert [row.gravity for row in rows] == sent
+    assert not any((row.raw or {}).get("calibrated") for row in rows)
+
+    done = client.post(f"/devices/{device_id}/calibration/apply").json()
+    assert done == said
+    db_session.expire_all()
+    assert [row.gravity for row in rows] == pytest.approx([1.060] * 3, abs=1e-9)
+
+
+def test_clear_then_apply_restores_what_the_device_sent(client, db_session, floating):
+    batch_id, device_id, _ = floating
+    reading = _stored(db_session, device_id, datetime(2026, 12, 7, 19, 0, tzinfo=timezone.utc), 60.0, batch_id)
+    sent = reading.gravity
+    client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"angle": TILT_A, "gravity_sg": 1.060}]},
+    )
+    client.post(f"/devices/{device_id}/calibration/apply")
+    db_session.refresh(reading)
+    assert reading.gravity < sent - 0.015
+
+    cleared = client.delete(f"/devices/{device_id}/calibration")
+    assert cleared.status_code == 204
+    assert cleared.content == b""
+    state = client.get(f"/devices/{device_id}/calibration").json()
+    assert state["fit"] is None
+    assert state["device_polynomial"] == DEFAULT
+
+    restored = client.post(f"/devices/{device_id}/calibration/apply")
+    assert restored.json()["calibrated"] is False
+    db_session.refresh(reading)
+    assert reading.gravity == pytest.approx(sent)
+    assert "calibrated" not in reading.raw
+
+
+def test_clear_then_apply_leaves_no_gravity_the_device_never_sent(client, db_session, floating):
+    """#174: a gravity that came only from the calibration stayed after it."""
+    _, device_id, token = floating
+    client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"angle": TILT_A, "gravity_sg": 1.060}]},
+    )
+    body = _body(token, TILT_A)
+    del body["gravity"]
+    stored = client.post(INGEST, json=body).json()
+    assert stored["gravity"] == pytest.approx(1.060, abs=1e-4)
+
+    client.delete(f"/devices/{device_id}/calibration")
+    url = f"/devices/{device_id}/calibration/apply"
+    assert client.post(url).json()["skipped"] == 0
+    reading = db_session.get(models.FermentationReadings, stored["reading_id"])
+    db_session.refresh(reading)
+    assert reading.gravity is None and "calibrated" not in reading.raw
+    # Nothing left to take back.
+    assert client.post(url).json()["skipped"] == 1
+
+
+def test_apply_to_an_unknown_batch_is_404(client, floating):
+    _, device_id, _ = floating
+    resp = client.post(f"/devices/{device_id}/calibration/apply", json={"batch_id": 99999})
+    assert resp.status_code == 404
+
+
+def test_editing_a_device_keeps_its_calibration(client, floating):
+    """The settings form PUTs name/type/configuration, never calibration_data."""
+    _, device_id, _ = floating
+    client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"angle": TILT_A, "gravity_sg": 1.060}]},
+    )
+    resp = client.put(
+        f"/devices/{device_id}",
+        json={"name": "Renamed", "configuration": {"gravity_unit": "plato"}},
+    )
+    assert resp.status_code == 200
+    assert client.get(f"/devices/{device_id}/calibration").json()["fit"]["method"] == "scaled"
+
+
+def test_the_latest_reading_is_one_of_the_batch_it_floats_in(client, db_session, floating):
+    """Moved to new wort, its newest tilt is still the old beer's: 1.060 at that
+    tilt would shift every reading of the new batch."""
+    _, device_id, token = floating
+    client.put(f"/devices/{device_id}", json={"batch_id": _make_batch(client)})
+    point = {"points": [{"from_latest_reading": True, "gravity_sg": 1.060}]}
+
+    state = client.get(f"/devices/{device_id}/calibration").json()
+    assert (state["latest_tilt"], state["latest_tilt_at"]) == (None, None)
+    refused = client.put(f"/devices/{device_id}/calibration", json=point)
+    assert refused.status_code == 422
+    assert "from this batch" in refused.json()["detail"]
+
+    client.post(INGEST, json=_body(token, 58.0))
+    state = client.get(f"/devices/{device_id}/calibration").json()
+    assert state["latest_tilt"] == 58.0
+    assert state["latest_tilt_at"].startswith("2026-12-07T17:0")
+    saved = client.put(f"/devices/{device_id}/calibration", json=point)
+    assert saved.json()["fit"]["points"][0]["angle"] == 58.0
+
+
+@pytest.mark.parametrize("calibrated", [False, True])
+def test_a_gravity_corrected_by_hand_is_kept(client, db_session, floating, calibrated):
+    batch_id, device_id, token = floating
+    client.post(INGEST, json=_body(token, 55.0))
+    points = {"points": [{"angle": TILT_A, "gravity_sg": 1.060}]}
+    apply = f"/devices/{device_id}/calibration/apply"
+    if calibrated:
+        client.put(f"/devices/{device_id}/calibration", json=points)
+        client.post(apply)
+    url = f"/batches/{batch_id}/fermentation/readings"
+    first, second = client.get(url).json()
+    # The dialog sends every box, so saving a note sends the gravity it had.
+    client.put(f"/fermentation/readings/{first['id']}", json={"gravity": 1.0555})
+    client.put(
+        f"/fermentation/readings/{second['id']}", json={"gravity": second["gravity"], "notes": "ok"}
+    )
+
+    client.put(f"/devices/{device_id}/calibration", json={"points": [{"angle": TILT_A, "gravity_sg": 1.062}]})
+    result = client.post(apply).json()
+    assert (result["updated"], result["kept"]) == (1, 1)
+    after = client.get(url).json()
+    assert after[0]["gravity"] == 1.0555
+    assert "calibrated" not in after[0]["raw"]
+    assert after[1]["gravity"] != second["gravity"]
+
+    client.delete(f"/devices/{device_id}/calibration")
+    client.post(apply)
+    after = client.get(url).json()
+    assert after[0]["gravity"] == 1.0555
+    assert after[1]["gravity"] == pytest.approx(plato_to_sg(_plato(55.0)))
+
+
+# --- a gravity unit that was set wrong (#335) ----------------------------------
+
+
+def _set_unit(client, device_id, unit):
+    url = f"/devices/{device_id}"
+    assert client.put(url, json={"configuration": {"gravity_unit": unit}}).status_code == 200
+
+
+def _sends(client, unit, gravities):
+    """A device set to ``unit`` on a new batch, and what it sent there."""
+    batch_id = _make_batch(client)
+    device_id, token = _make_device(client, batch_id)
+    _set_unit(client, device_id, unit)
+    client.put(f"/devices/{device_id}", json={"calibration_data": None})
+    for gravity in gravities:
+        client.post(INGEST, json=_body(token, 50.0, gravity=gravity))
+    return batch_id, device_id, token
+
+
+def _chart(client, batch_id):
+    return client.get(f"/batches/{batch_id}/fermentation/chart-data").json()
+
+
+@pytest.mark.parametrize(
+    "wrong, right, sent, stored, expected",
+    [
+        # 1.050 °P is 1.0041, which looks like a beer that has finished.
+        ("plato", "sg", [1.050, 1.040], [1.0041, 1.0040], [1.050, 1.040]),
+        # 12.5 °P is 1.0505, 10 °P 1.0400 (ASBC table).
+        ("sg", "plato", [12.5, 10.0], [None, None], [1.0505, 1.0400]),
+    ],
+)
+@pytest.mark.parametrize("body", [{}, {"only_unit": True}])
+def test_a_corrected_unit_puts_the_stored_readings_right(
+    client, wrong, right, sent, stored, expected, body
+):
+    batch_id, device_id, _ = _sends(client, wrong, sent)
+    chart = _chart(client, batch_id)
+    assert [g and round(g, 4) for g in chart["gravity"]] == stored
+    hint = "sg_device_id" if wrong == "plato" else "plato_device_id"
+    assert (chart[hint], chart["other_unit_device_id"]) == ([device_id], [])
+
+    _set_unit(client, device_id, right)
+    chart = _chart(client, batch_id)
+    assert (chart[hint], chart["other_unit_device_id"]) == ([], [device_id])
+
+    answer = client.post(f"/devices/{device_id}/calibration/apply", json=body).json()
+    assert answer["updated"] == 2
+    chart = _chart(client, batch_id)
+    assert chart["gravity"] == pytest.approx(expected, abs=1e-4)
+    assert (chart["sg_device_id"], chart["plato_device_id"], chart["other_unit_device_id"]) == ([], [], [])
+
+
+def test_a_batch_sent_in_the_unit_of_then_is_left_alone(client, db_session):
+    """The device itself was changed to SG between two brews."""
+    batch_id, device_id, token = _sends(client, "plato", [12.5, 8.0, 1.1, 1.1, 1.1])
+    before = _chart(client, batch_id)["gravity"]
+    _set_unit(client, device_id, "sg")
+    assert _chart(client, batch_id)["other_unit_device_id"] == []
+    client.post(f"/devices/{device_id}/calibration/apply")
+    assert _chart(client, batch_id)["gravity"] == before
+
+
+def test_the_unit_leaves_calibrated_and_corrected_readings_alone(client):
+    batch_id, device_id, token = _sends(client, "plato", [1.050, 1.048])
+    first, _ = client.get(f"/batches/{batch_id}/fermentation/readings").json()
+    client.put(f"/fermentation/readings/{first['id']}", json={"gravity": 1.052})
+    client.put(
+        f"/devices/{device_id}/calibration",
+        json={"points": [{"angle": 25.0, "gravity_sg": 1.000}, {"angle": 62.0, "gravity_sg": 1.060}]},
+    )
+    client.post(INGEST, json=_body(token, 43.5, gravity=1.030))
+    _set_unit(client, device_id, "sg")
+
+    answer = client.post(f"/devices/{device_id}/calibration/apply", json={"only_unit": True}).json()
+    assert (answer["updated"], answer["kept"]) == (1, 1)
+    chart = _chart(client, batch_id)
+    assert chart["gravity"] == pytest.approx([1.052, 1.048, 1.030])
+    assert chart["other_unit_device_id"] == []

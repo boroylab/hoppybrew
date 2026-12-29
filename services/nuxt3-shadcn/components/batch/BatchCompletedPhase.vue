@@ -1,0 +1,349 @@
+<template>
+  <div class="space-y-6">
+    <!-- Finishing the batch does not stop the yeast: what is still in the
+         cellar can burst just as well (#305). -->
+    <p
+      v-if="batch?.finishing?.warning"
+      class="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 p-3 text-sm text-foreground"
+      role="alert"
+      data-testid="completed-refermentation-warning"
+    >
+      <Icon name="mdi:alert" class="mt-0.5 h-4 w-4 shrink-0" />
+      <span>{{ fromServer(batch.finishing.warning) }}</span>
+    </p>
+    <!-- The same for bottles that got too much sugar (#365). -->
+    <p
+      v-if="estimate?.warning"
+      class="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 p-3 text-sm text-foreground"
+      role="alert"
+      data-testid="completed-bottle-pressure-warning"
+    >
+      <Icon name="mdi:alert" class="mt-0.5 h-4 w-4 shrink-0" />
+      <span>{{ fromServer(estimate.warning) }}</span>
+    </p>
+    <!--
+      The results, when all is said and done: the beer as
+      brewed against the recipe, then what was recorded for this batch, by the
+      one component that owns that (design note T7b2: extend
+      `BatchMeasuredResults`, do not add a parallel summary card) -- the
+      measured section with where the wort went, open, and the packaging
+      record. These used to sit above every phase; this is now the one place
+      they are all together (the packaged page that also showed the record
+      is gone since 2.3.0).
+    -->
+    <BatchAsBrewed
+      :as-brewed="batch?.as_brewed"
+      :brew-losses="batch?.brew_losses"
+      :finishing="batch?.finishing"
+    />
+    <BatchMeasuredResults :batch="batch" />
+    <BatchMeasuredResults
+      :batch="batch"
+      section="packaging"
+      :estimate="estimate"
+      :estimating="estimating"
+    />
+
+    <!-- The next one like it (#184). -->
+    <Card v-if="!readOnly && batch?.status !== 'planning'" data-testid="brew-again-card">
+      <CardHeader>
+        <CardTitle>Brew it again</CardTitle>
+      </CardHeader>
+      <CardContent class="space-y-3">
+        <p class="text-sm text-muted-foreground">
+          The next batch starts from this one: the same recipe or the amounts you
+          really used, with the same equipment and profiles.
+        </p>
+        <Button class="h-11 w-full sm:w-auto" data-testid="brew-again" @click="$emit('brew-again')">
+          <Icon name="mdi:refresh" class="mr-2 h-4 w-4" />
+          Brew again
+        </Button>
+      </CardContent>
+    </Card>
+
+    <!-- The tastings ----------------------------------------------------- -->
+    <Card>
+      <CardHeader>
+        <CardTitle>Tastings</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <!--
+          Editable on an archived batch too, on purpose. `archived` is terminal
+          for the status machine -- nothing moves a batch out of it -- but that
+          is not the same as the record being frozen: "I opened the last bottle
+          of the 2021 IPA tonight" has to be writable years after the batch was
+          put away.
+        -->
+        <BatchTastings
+          v-if="batch"
+          :batch-id="batch.id"
+          :can-edit="!readOnly"
+          @changed="$emit('taste-saved')"
+        >
+          <template #empty>
+            <p class="text-sm text-muted-foreground" data-testid="no-tastings">
+              No tasting yet. Write down what this {{ noun }} tastes like while
+              you remember, and again a few weeks later.
+            </p>
+          </template>
+        </BatchTastings>
+      </CardContent>
+    </Card>
+
+    <!-- What it should have tasted of, folded: the results come first. -->
+    <ExpectedFlavoursFold hint="From the recipe, next to your latest tasting.">
+      <BatchFlavourView :batch="batch" />
+    </ExpectedFlavoursFold>
+
+    <!-- Archiving --------------------------------------------------------- -->
+    <!--
+      Only on a batch that is actually complete. Viewing a phase is not being
+      in it: the phase icons let any batch be looked at from any phase, so this
+      card is reachable on an archived batch, where there is nothing left to
+      do and an Archive button would be an invitation to press something that
+      cannot work (design note point 5 of this task).
+    -->
+    <Card v-if="canArchive && !readOnly">
+      <CardHeader>
+        <CardTitle>Archive</CardTitle>
+      </CardHeader>
+      <CardContent class="space-y-3">
+        <p class="text-sm text-muted-foreground">
+          Archiving files the batch away. It stays readable, with its recipe,
+          readings and these tastings, but it leaves your active batches
+          and cannot be moved back.
+        </p>
+        <Button
+          variant="outline"
+          class="h-11 w-full sm:w-auto"
+          data-testid="open-archive-confirm"
+          @click="showArchiveConfirm = true"
+        >
+          <Icon name="mdi:archive" class="mr-2 h-4 w-4" />
+          Archive Batch
+        </Button>
+      </CardContent>
+    </Card>
+
+    <!--
+      Already archived: say so, and say nothing that looks like a next step.
+      This card used to offer "Archive Batch" on an archived batch, which
+      routed through the status endpoint and came back 400 (`archived` is
+      terminal and has no transitions at all).
+    -->
+    <Card v-else-if="isArchived">
+      <CardHeader>
+        <CardTitle>Archived</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <p class="text-sm text-muted-foreground" data-testid="archived-note">
+          This batch is archived{{ archivedOn ? ` since ${archivedOn}` : '' }}.
+          It is kept for the record and cannot be moved back.
+        </p>
+      </CardContent>
+    </Card>
+
+    <!-- The confirmation -------------------------------------------------- -->
+    <!--
+      A confirmation because this is terminal and because it had been wired up
+      and used **zero times** in the app's life: the first person to press it
+      will not know that it cannot be undone, and there is no way back through
+      the UI once it is done.
+    -->
+    <AlertDialog
+      :open="showArchiveConfirm"
+      @update:open="onArchiveConfirmChange"
+    >
+      <AlertDialogContent
+        class="w-full max-w-full h-auto rounded-none
+               sm:max-w-md sm:rounded-lg"
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle>Archive this batch?</AlertDialogTitle>
+          <AlertDialogDescription data-testid="archive-dialog-text">
+            <!--
+              Names the batch, through the one helper the page header also
+              uses. `batch_name` alone is not an identity: the Brewfather
+              import can call nearly every batch "Batch", so this sentence
+              used to read "Batch will be archived." -- which cannot tell one
+              batch from another, in the one dialog whose whole reason to
+              exist is making sure you archive the batch you meant.
+            -->
+            {{ identity || 'This batch' }} will be archived. It stays readable
+            with everything you recorded, but it leaves your active batches and
+            there is no way to bring it back.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter class="gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            class="h-11 w-full sm:w-auto"
+            data-testid="archive-cancel"
+            @click="cancelArchive"
+          >
+            Keep it active
+          </Button>
+          <!--
+            Destructive rather than primary. The footer stacks on a phone with
+            the confirming button on top, so in the default blue it reads as
+            "the thing to do" on the one action in this app that cannot be
+            undone. Red says what it is.
+          -->
+          <Button
+            type="button"
+            variant="destructive"
+            class="h-11 w-full sm:w-auto"
+            :disabled="archiving"
+            data-testid="archive-confirm"
+            @click="confirmArchive"
+          >
+            {{ archiving ? 'Archiving...' : 'Archive batch' }}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * The complete and archived phase card (T7d, design note sections 2.4 and 4.3).
+ *
+ * This was 37 lines: "Completed phase component - placeholder for now" above
+ * an Archive button. So the end of a brew -- the tasting notes, the rating,
+ * the final numbers, the whole reason for having tracked the batch -- was the
+ * one thing the app never showed, although nearly every batch was finished and
+ * the brewer's own tasting notes sat unread in `brewfather_data`.
+ *
+ * What it deliberately does not do:
+ *
+ *  - **Derive anything itself.** The numbers come from `BatchMeasuredResults`,
+ *    which T7b2 made the one owner of "what was recorded", and from
+ *    `BatchAsBrewed`, which shows what the backend derived (`as_brewed`);
+ *    this phase adds no second opinion about ABV or carbonation.
+ *  - **Show a missing value as 0.** A tasting without a rating shows none, not
+ *    a 0 out of 100.
+ *  - **Invite work on a finished beer.** Archive appears only on a batch that
+ *    is actually `complete`; an archived batch gets a sentence saying so.
+ *  - **Archive on one tap.** It is terminal, and it had never been used.
+ */
+import { formatDate } from '@/lib/dates'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Icon } from '#components'
+import BatchAsBrewed from '@/components/batch/BatchAsBrewed.vue'
+import BatchMeasuredResults from '@/components/batch/BatchMeasuredResults.vue'
+import BatchTastings from '@/components/batch/BatchTastings.vue'
+import ExpectedFlavoursFold from '@/components/flavour/ExpectedFlavoursFold.vue'
+import { useCarbonationEstimate } from '@/composables/useCarbonationEstimate'
+import { useCurrentUser } from '@/composables/useCurrentUser'
+import { batchIdentity } from '@/composables/useBatchLabel'
+import { phaseStartDate } from '@/composables/useBatchPhase'
+import type { Batch, WorkflowHistoryEntry } from '@/composables/useBatches'
+import { useBeverageNoun } from '@/composables/useBeverageNoun'
+import { fromServer } from '@/lib/translateServer'
+
+// Fetched when the fold is opened.
+const BatchFlavourView = defineAsyncComponent(() => import('@/components/batch/BatchFlavourView.vue'))
+
+// What the batch on screen makes, for the sentences below: "beer", "cider".
+const { noun } = useBeverageNoun()
+
+const props = withDefaults(
+  defineProps<{
+    batch: Batch
+    /** The batch's status history, as the page already loads it. */
+    history?: WorkflowHistoryEntry[]
+    /** True while the parent's archive request is in flight. */
+    archiving?: boolean
+  }>(),
+  { history: () => [], archiving: false }
+)
+
+const emit = defineEmits<{
+  /** Confirmed: the parent performs the validated transition. */
+  'archive-batch': []
+  /** Plan the next batch from this one; the page has the dialog. */
+  'brew-again': []
+  /** A tasting was saved or deleted; the parent refetches the batch. */
+  'taste-saved': []
+  'update-batch': [data: Partial<Batch>]
+}>()
+
+/** What the Conditioning page says of the same kegs or bottles. */
+const { estimate, fetchEstimate } = useCarbonationEstimate(() => props.batch.id)
+const estimating = ref(false)
+watch(
+  () => props.batch,
+  async (batch) => {
+    if (!batch?.packaging_date) return
+    estimating.value = true
+    await fetchEstimate()
+    estimating.value = false
+  },
+  { immediate: true }
+)
+
+const showArchiveConfirm = ref(false)
+
+const isArchived = computed(() => props.batch?.status === 'archived')
+const canArchive = computed(() => props.batch?.status === 'complete')
+
+/** How this batch is named in the confirmation. See `useBatchLabel`. */
+const identity = computed(() => batchIdentity(props.batch))
+
+/** A viewer reads the page; the API refuses their write anyway. */
+const { readOnly } = useCurrentUser()
+
+/**
+ * When this batch was archived, as a brewer reads it, or null.
+ *
+ * From `batch_workflow_history`, the only record of it -- there is no
+ * `archived_at` column and this task deliberately does not add one: an older
+ * database may have no `-> archived` history row either, and such a batch
+ * shows the sentence without a date rather than a date nobody recorded.
+ */
+const archivedOn = computed<string | null>(() => {
+  if (!isArchived.value) return null
+  const started = phaseStartDate(props.batch, 'archived', props.history)
+  if (!started) return null
+  return formatDate(String(started).slice(0, 10), { empty: '' }) || null
+})
+
+function onArchiveConfirmChange(value: boolean) {
+  if (!value) cancelArchive()
+}
+
+/** Close the confirmation without writing anything. */
+function cancelArchive() {
+  showArchiveConfirm.value = false
+}
+
+/**
+ * Confirmed.
+ *
+ * The dialog closes here rather than waiting for the parent, because the
+ * parent's `handlePhaseChange` surfaces a refusal as a toast and refetches the
+ * batch -- so a failed archive leaves the card as it was, with the batch still
+ * `complete` and the button still there, which is the correct state to be in.
+ */
+function confirmArchive() {
+  showArchiveConfirm.value = false
+  emit('archive-batch')
+}
+</script>

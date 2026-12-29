@@ -1,0 +1,185 @@
+/**
+ * Pure helpers for the Supplier Management page (pages/suppliers.vue): the
+ * empty add-supplier form, the default scraper configuration, and the small formatters its cards and dialogs share.
+ *
+ * Extracted from pages/suppliers.vue (#66).
+ */
+import type {
+  MatchAllResult,
+  ScraperConfiguration,
+  ScraperLog,
+  SupplierDeleteImpact,
+} from '~/composables/useSupplierScraper'
+import { plural } from '~/lib/plural'
+import { formatDateTime } from '~/lib/dates'
+import { currencyOptionLabel } from '@/composables/useCurrency'
+import { shownNumber } from '@/lib/numbers'
+import { tx } from '@/lib/translate'
+
+/** What the Add Supplier dialog edits. */
+export interface NewSupplierForm {
+  name: string
+  website_url: string
+  country_code: string
+  currency: string
+  contact_email: string
+  contact_phone: string
+  notes: string
+  is_active: boolean
+}
+
+/** A fresh Add Supplier form: the brewer's country, else Slovakia; EUR, active. */
+export const emptySupplierForm = (country = 'SK'): NewSupplierForm => ({
+  name: '',
+  website_url: '',
+  country_code: country,
+  currency: 'EUR',
+  contact_email: '',
+  contact_phone: '',
+  notes: '',
+  is_active: true,
+})
+
+/**
+ * The scraper configuration a supplier without one starts from: generic CSS
+ * selectors, numbered pages up to 10, 3 s between requests.
+ */
+export const defaultScraperConfig = (
+  baseUrl: string
+): Partial<ScraperConfiguration> => ({
+  scraper_type: 'generic',
+  base_url: baseUrl,
+  selectors: {
+    product_card: '.product-item',
+    product_name: 'h2, .product-name, .title',
+    price: '.price, .product-price',
+    product_url: 'a',
+    image: 'img',
+    specs: {},
+  },
+  pagination_config: {
+    type: 'numbered_pages',
+    max_pages: 10,
+  },
+  rate_limit_seconds: 3,
+  is_active: true,
+})
+
+/** The currency select's options, from useCurrency's supported list. */
+export const supplierCurrencyOptions = (
+  currencies: readonly { code: string; symbol: string }[]
+) => currencies.map((c) => ({ value: c.code, label: currencyOptionLabel(c) }))
+
+/**
+ * A count that has not loaded yet is shown as a dash, never as 0: "0 products"
+ * and "we do not know yet" are different things to read off a dashboard.
+ */
+export const formatSupplierStat = (value: number | null) =>
+  value === null || value === undefined ? '--' : shownNumber(value)
+
+/** A scrape time in the app's one format (lib/dates), or "Never". */
+export const formatSupplierDate = (dateStr?: string) => formatDateTime(dateStr, { empty: tx('Never') })
+
+const SCRAPER_LOG_STATUS_CLASSES: Record<string, string> = {
+  running: 'bg-water/15 text-foreground',
+  success: 'bg-good/15 text-foreground',
+  partial: 'bg-warn/15 text-foreground',
+  failed: 'bg-bad/15 text-foreground',
+  interrupted: 'bg-muted text-foreground',
+  // The shop is down or lists nothing; nothing was changed.
+  unavailable: 'bg-muted text-foreground',
+}
+
+/** The badge colours for a scraper log's status; an unknown one looks running. */
+export const scraperLogStatusClass = (log: ScraperLog) =>
+  SCRAPER_LOG_STATUS_CLASSES[log.status] || SCRAPER_LOG_STATUS_CLASSES.running
+
+const SCRAPER_LOG_STATUS_WORDS: Record<string, string> = {
+  running: tx('Running'),
+  success: tx('Success'),
+  partial: tx('Partial'),
+  failed: tx('Failed'),
+  interrupted: tx('Interrupted'),
+  unavailable: tx('Unavailable'),
+}
+
+export const scraperLogStatusWord = (log: ScraperLog): string => SCRAPER_LOG_STATUS_WORDS[log.status] ?? log.status
+
+/**
+ * What Match All did, for its toast (#600): "Checked 12 products: 5 linked,
+ * 3 to review, 4 with no match". It said nothing before.
+ */
+export const matchAllSummary = (result: MatchAllResult): string =>
+  tx('Checked {0}: {1} linked, {2} to review, {3} with no match', [
+    plural(result.total, 'product'), result.auto_linked, result.needs_review, result.no_match,
+  ])
+
+/**
+ * Match All's threshold (#607 item 4): a match scoring at least this (0-100)
+ * is linked without review. `POST /suppliers/{id}/match-all` takes it as the
+ * `auto_link_threshold` query parameter and defaults to 90.
+ */
+export const MATCH_ALL_DEFAULT_THRESHOLD = 90
+
+/**
+ * Under this a best match is "no match" whatever the threshold, so a lower
+ * threshold would change nothing; the dialog does not offer one.
+ */
+export const MATCH_ALL_MIN_THRESHOLD = 60
+
+/**
+ * The threshold typed in Match All's dialog, or null when it is not one the
+ * dialog sends: empty, not a number, or outside 60-100.
+ */
+export const parseMatchAllThreshold = (value: string | number | null | undefined): number | null => {
+  if (value === null || value === undefined || String(value).trim() === '') return null
+  const threshold = Number(value)
+  if (!Number.isFinite(threshold)) return null
+  if (threshold < MATCH_ALL_MIN_THRESHOLD || threshold > 100) return null
+  return threshold
+}
+
+/** What the Delete Supplier dialog says about a delete's reach (#681). */
+export interface SupplierDeleteSummary {
+  /** "12 products and 3 scrape logs" */
+  takes: string
+  /** "40 price records", or null when there are none */
+  priceRecords: string | null
+  /** The sentence about linked inventory items, or null when there are none */
+  stockItems: string | null
+  /** The destructive button: it names the price records it takes */
+  confirmLabel: string
+  /** The orders that name it, and that they keep the names. */
+  kept: string
+  /** Offer "Deactivate instead": there is history to keep and it is active */
+  canDeactivate: boolean
+}
+
+/** What the question before deleting a supplier or a product says of the orders with it; '' for none (#344). */
+export function namesKeptText(uses: { orders?: number; shopping_items?: number }): string {
+  const { orders = 0, shopping_items: listed = 0 } = uses
+  const parts = [
+    orders ? tx('Orders with it: {0}. They keep the names and prices.', [orders]) : '',
+    listed ? tx('Items still on your shopping list: {0}. They keep the names.', [listed]) : '',
+  ]
+  return parts.filter(Boolean).join(' ')
+}
+
+export function supplierDeleteSummary(impact: SupplierDeleteImpact): SupplierDeleteSummary {
+  const priceRecords = impact.price_records > 0
+    ? plural(impact.price_records, 'price record')
+    : null
+  const stockItems = impact.stock_items === 1
+    ? tx('1 inventory item keeps its stock but loses the link to its product.')
+    : impact.stock_items > 1
+      ? tx('{0} inventory items keep their stock but lose the link to their product.', [impact.stock_items])
+      : null
+  return {
+    kept: namesKeptText(impact),
+    takes: tx('{0} and {1}', [plural(impact.products, 'product'), plural(impact.scraper_logs, 'scrape log')]),
+    priceRecords,
+    stockItems,
+    confirmLabel: priceRecords ? tx('Delete with {0}', [priceRecords]) : tx('Delete'),
+    canDeactivate: priceRecords !== null && impact.is_active,
+  }
+}

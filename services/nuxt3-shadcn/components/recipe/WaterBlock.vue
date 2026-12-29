@@ -1,0 +1,139 @@
+<template>
+  <div
+    v-if="water && water.length > 0"
+    class="bg-card rounded-lg border border-border p-6 shadow-sm"
+  >
+    <h3 class="text-lg font-semibold text-card-foreground mb-4">
+      Water Profile
+    </h3>
+
+    <div class="space-y-4">
+      <div
+        v-for="(profile, index) in shown"
+        :key="index"
+        class="p-4 bg-water/10 rounded-lg"
+      >
+        <h4 class="font-medium text-water">
+          {{ profile.name || 'Water Profile' }}
+        </h4>
+        <p v-if="profile.profile_type === 'source'" class="text-sm text-muted-foreground">Source water</p>
+        <p v-else-if="profile.profile_type === 'target'" class="text-sm text-muted-foreground">Target water</p>
+
+        <div class="mt-3 grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+          <div v-if="profile.calcium != null">
+            <span class="text-water font-medium"
+              >Calcium (Ca²⁺):</span
+            >
+            <div class="text-card-foreground">{{ profile.calcium }} ppm</div>
+          </div>
+          <div v-if="profile.magnesium != null">
+            <span class="text-water font-medium"
+              >Magnesium (Mg²⁺):</span
+            >
+            <div class="text-card-foreground">{{ profile.magnesium }} ppm</div>
+          </div>
+          <div v-if="profile.sodium != null">
+            <span class="text-water font-medium"
+              >Sodium (Na⁺):</span
+            >
+            <div class="text-card-foreground">{{ profile.sodium }} ppm</div>
+          </div>
+          <div v-if="profile.chloride != null">
+            <span class="text-water font-medium"
+              >Chloride (Cl⁻):</span
+            >
+            <div class="text-card-foreground">{{ profile.chloride }} ppm</div>
+          </div>
+          <div v-if="profile.sulfate != null">
+            <span class="text-water font-medium"
+              >Sulfate (SO₄²⁻):</span
+            >
+            <div class="text-card-foreground">{{ profile.sulfate }} ppm</div>
+          </div>
+          <div v-if="profile.bicarbonate != null">
+            <span class="text-water font-medium"
+              >Bicarbonate (HCO₃⁻):</span
+            >
+            <div class="text-card-foreground">
+              {{ profile.bicarbonate }} ppm
+            </div>
+          </div>
+          <div v-if="profile.ph != null">
+            <span class="text-water font-medium"
+              >pH:</span
+            >
+            <div class="text-card-foreground">{{ profile.ph.toFixed(2) }}</div>
+          </div>
+        </div>
+
+        <!-- Calculated ratios -->
+        <div
+          v-if="profile.calcium && profile.sulfate && profile.chloride"
+          class="mt-4 pt-3 border-t border-water/40"
+        >
+          <div class="grid grid-cols-2 gap-4 text-sm">
+            <div>
+              <span class="text-water font-medium"
+                >Sulfate/Chloride Ratio:</span
+              >
+              <div class="text-card-foreground">
+                {{
+                  calculateSulfateChlorideRatio(
+                    profile.sulfate,
+                    profile.chloride
+                  )
+                }}
+              </div>
+            </div>
+            <div>
+              <span class="text-water font-medium"
+                >Total Hardness:</span
+              >
+              <div class="text-card-foreground">
+                {{ totalHardness(profile.calcium, profile.magnesium || 0).toFixed(0) }} ppm CaCO₃
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-if="profile.notes"
+          class="mt-3 pt-3 border-t border-water/40"
+        >
+          <span class="text-water font-medium"
+            >Notes:</span
+          >
+          <p class="mt-1 whitespace-pre-line text-muted-foreground text-sm leading-relaxed">
+            {{ profile.notes }}
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { WaterProfile } from '@/types/recipe'
+import { totalHardness } from '@/lib/waterCharacter'
+
+const props = defineProps<{ water: WaterProfile[] }>()
+
+const NUMBERS = ['calcium', 'magnesium', 'sodium', 'chloride', 'sulfate', 'bicarbonate', 'ph'] as const
+
+/** With numbers for numbers: the API sends decimals as text ("18.00"). */
+const shown = computed(() =>
+  props.water.map((profile) => {
+    const row: WaterProfile = { ...profile }
+    for (const key of NUMBERS) row[key] = profile[key] == null ? undefined : Number(profile[key])
+    return row
+  })
+)
+
+// Calculate sulfate to chloride ratio
+const calculateSulfateChlorideRatio = (sulfate?: number, chloride?: number) => {
+  if (!sulfate || !chloride || chloride === 0) return 'N/A'
+  const ratio = sulfate / chloride
+  return ratio.toFixed(1) + ':1'
+}
+</script>
