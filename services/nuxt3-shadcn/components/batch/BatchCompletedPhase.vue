@@ -12,15 +12,13 @@
       <span>{{ fromServer(batch.finishing.warning) }}</span>
     </p>
     <!-- The same for bottles that got too much sugar (#365). -->
-    <p
+    <BottleWarning
       v-if="estimate?.warning"
-      class="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 p-3 text-sm text-foreground"
-      role="alert"
+      :batch-id="batch.id"
+      :warning="estimate.warning"
       data-testid="completed-bottle-pressure-warning"
-    >
-      <Icon name="mdi:alert" class="mt-0.5 h-4 w-4 shrink-0" />
-      <span>{{ fromServer(estimate.warning) }}</span>
-    </p>
+      @changed="fetchEstimate()"
+    />
     <!--
       The results, when all is said and done: the beer as
       brewed against the recipe, then what was recorded for this batch, by the
@@ -248,6 +246,7 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '#components'
 import BatchAsBrewed from '@/components/batch/BatchAsBrewed.vue'
 import BatchMeasuredResults from '@/components/batch/BatchMeasuredResults.vue'
+import BottleWarning from '@/components/batch/conditioning/BottleWarning.vue'
 import BatchTastings from '@/components/batch/BatchTastings.vue'
 import ExpectedFlavoursFold from '@/components/flavour/ExpectedFlavoursFold.vue'
 import { useCarbonationEstimate } from '@/composables/useCarbonationEstimate'

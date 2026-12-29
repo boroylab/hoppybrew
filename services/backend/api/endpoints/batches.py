@@ -603,6 +603,7 @@ def check_packaging(
     """
     db_batch = _get_batch_or_404(db, batch_id)
     return schemas.BatchPackagingCheckResponse(
+        fermentation=batch_service.fermentation_state_out(db, db_batch, request),
         fermentation_warning=batch_service.fermentation_warning(db, db_batch, request),
         no_gravity_warning=batch_service.no_gravity_warning(db, db_batch, request),
         carbonation_warning=batch_service.carbonation_warning(db, db_batch, request),

@@ -42,15 +42,22 @@
 
       <div class="space-y-5 py-4">
         <!-- It may not have finished fermenting: said first, never in the way. -->
-        <p
+        <div
           v-if="fermentationWarning"
-          class="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 p-3 text-sm text-foreground"
-          role="alert"
-          data-testid="packaging-fermentation-warning"
+          class="space-y-3 rounded-md border border-warn/40 bg-warn/10 p-3 text-sm text-foreground"
         >
-          <Icon name="mdi:alert" class="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{{ fermentationWarning }}</span>
-        </p>
+          <p class="flex items-start gap-2" role="alert" data-testid="packaging-fermentation-warning">
+            <Icon name="mdi:alert" class="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{{ fermentationWarning }}</span>
+          </p>
+          <HighFinalGravity
+            v-if="fermentation?.warning && batch.id != null"
+            :batch-id="batch.id"
+            :state="fermentation"
+            :bottled="recordOnly"
+            @changed="askAgain"
+          />
+        </div>
         <PackagingBasicsFields :form="form" :raw="raw" :kegs="kegs" :abv-note="abvNote" />
         <!-- A cider that was back-sweetened: its final ABV, and the warning. -->
         <PackagingFinishingNote :finishing="batch.finishing" :raw="raw" :measured-og="batch.measured_og" />
@@ -123,6 +130,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import HighFinalGravity from '@/components/batch/fermentation/HighFinalGravity.vue'
 import PackagingBasicsFields from '@/components/batch/packaging/PackagingBasicsFields.vue'
 import PackagingFinishingNote from '@/components/batch/packaging/PackagingFinishingNote.vue'
 import PackagingCarbonationFields from '@/components/batch/packaging/PackagingCarbonationFields.vue'
@@ -168,6 +176,8 @@ const {
   co2Volumes,
   co2Error,
   co2Loading,
+  fermentation,
+  askAgain,
   fermentationWarning,
   carbonationWarning,
   fermentationPressure,

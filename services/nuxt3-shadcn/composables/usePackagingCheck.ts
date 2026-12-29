@@ -11,9 +11,12 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { useApi } from '@/composables/useApi'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import type { BatchPackagePayload } from '@/composables/useBatches'
+import type { FermentationState } from '@/composables/useFermentationState'
 import { fromServer } from '@/lib/translateServer'
 
 export interface PackagingCheck {
+  /** Where the beer stands, as the fermentation page says it. */
+  fermentation?: FermentationState | null
   fermentation_warning?: string | null
   /** No gravity is recorded at all; the move into conditioning asks about it too. */
   no_gravity_warning?: string | null
@@ -32,6 +35,7 @@ export function usePackagingCheck(
 ) {
   const { post } = useApi()
   const latest = useLatestRequest()
+  const fermentation = ref<FermentationState | null>(null)
   const fermentationWarning = ref<string | null>(null)
   const carbonationWarning = ref<string | null>(null)
   const fermentationPressure = ref<number | null>(null)
@@ -49,6 +53,7 @@ export function usePackagingCheck(
     // The gravity warning is about the readings: a slip in another box does
     // not take it away. The other one is about the boxes themselves.
     if (answer) {
+      fermentation.value = answer.fermentation ?? null
       fermentationWarning.value = sentence(
         answer.fermentation_warning || (recordOnly() ? null : answer.no_gravity_warning)
       )
@@ -75,6 +80,7 @@ export function usePackagingCheck(
 
   function startCheck() {
     stopCheck()
+    fermentation.value = null
     fermentationWarning.value = null
     carbonationWarning.value = null
     fermentationPressure.value = null
@@ -84,5 +90,5 @@ export function usePackagingCheck(
 
   onBeforeUnmount(stopCheck)
 
-  return { fermentationWarning, carbonationWarning, fermentationPressure, startCheck, stopCheck }
+  return { fermentation, askAgain: ask, fermentationWarning, carbonationWarning, fermentationPressure, startCheck, stopCheck }
 }

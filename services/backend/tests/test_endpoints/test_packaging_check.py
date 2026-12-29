@@ -111,11 +111,14 @@ def test_a_finished_beer_an_empty_sheet_and_no_readings_say_nothing(client, db_s
     }
     # Without a reading there is nothing to judge by, and that is said apart.
     unknown = check(client, batch)
+    assert unknown.pop("fermentation")["key"] == "no_reading"
     assert "No gravity is recorded" in unknown.pop("no_gravity_warning")
     assert set(unknown.values()) == {None}
     read(db_session, batch, 3, 1.011)
     read(db_session, batch, 0, 1.010)
-    assert check(client, batch) == nothing
+    finished = check(client, batch)
+    assert finished.pop("fermentation")["key"] == "finished"
+    assert finished == nothing
     assert save(client, batch, measured_fg=1.010) == []
 
 

@@ -7,14 +7,29 @@ disagree. None of it is a reason to refuse: the brewer decides.
 Every warning is one English sentence or two, or None for nothing to say. The
 frontend lists them in ``lib/translateServer.ts``.
 
-**Has it finished?** ``fermentation_warning`` goes by the gravity: still
-falling over the last days, or clearly above the FG that was expected. With no
-reading, or nothing to compare with, it says nothing. It never says that a
-beer *has* finished: that is the brewer's two equal readings. That there is no
-reading at all is ``NO_GRAVITY_WARNING``, said before the plain move into
-conditioning and on the packaging sheet until its FG box is filled in. A
-cider stopped with sorbate may be sweet, but only two equal readings say that
-its yeast was not working any more: ``SORBATE_NEEDS_A_STILL_GRAVITY``.
+**Has it finished?** ``fermentation_state`` is the one answer, for the sentence
+on the fermentation page and for every warning. It goes by the gravity: still
+falling over the last days, clearly above the FG that was expected, or neither.
+
+Two equal readings say that the yeast has *stopped*, not that it is *done*. A
+beer that stands still well above its expected FG may be stuck: the yeast can
+start again in the bottle, on sugar that comes on top of the priming sugar. So
+equal readings never take that warning away (``STOPPED_HIGH``). A brewer who
+knows that the FG is right (a warm mash, a yeast that leaves a lot, a beer
+without alcohol) says so once, and it is kept with the batch
+(``modules/final_gravity.py``); milk sugar is in the expected FG already.
+
+What is left is turned into CO2 (``co2_volumes_from_gravity_drop``) and counted
+with the sugar. It is an upper figure: "up to".
+
+That there is no reading at all is ``NO_GRAVITY_WARNING``, said before the
+plain move into conditioning and on the packaging sheet until its FG box is
+filled in. A cider stopped with sorbate may be sweet, but only two equal
+readings say that its yeast was not working any more:
+``SORBATE_NEEDS_A_STILL_GRAVITY``.
+
+Nothing here ever says that a bottle is safe. Where the limits and the advice
+come from: ``docs/bottling-safely.md``.
 
 Pure functions, no database.
 """
@@ -28,6 +43,7 @@ from typing import Any, Container, Dict, Iterable, List, Optional, Sequence, Tup
 
 from modules.brewing_calculations import (
     co2_volumes_added_by_priming,
+    co2_volumes_from_gravity_drop,
     co2_volumes_from_pressure,
     co2_volumes_from_priming,
 )
@@ -39,6 +55,9 @@ from modules.brewing_calculations import (
 # the bottle, so this is a cautious round figure to warn from, not a promise
 # that a bottle holds below it: old or scratched glass breaks sooner.
 ORDINARY_BOTTLE_MAX_VOLUMES = 3.5
+# The most any beer bottle is taken to be made for: the figure two bottling
+# guides give for thick swing-top bottles. Only champagne bottles go further.
+STRONG_BOTTLE_MAX_VOLUMES = 4.0
 # Primed this much above the target, a figure was probably typed wrong. The
 # same margin the conditioning page calls over-carbonated.
 OVER_TARGET_VOLUMES = 0.3
@@ -234,7 +253,85 @@ def is_above_expected(gravity: Optional[float], expected_fg: Optional[float]) ->
     return round(gravity - expected_fg, 4) > ABOVE_EXPECTED
 
 
-def fermentation_warning(
+# Where a fermentation stands (``FermentationState.key``).
+NO_READING = "no_reading"
+WORKING = "working"
+ABOVE_EXPECTED_FG = "above_expected"
+STOPPED_HIGH = "stopped_high"
+MEASURE_AGAIN = "measure_again"
+END_NOT_KNOWN = "end_not_known"
+FINISHED = "finished"
+#: The ones that are a warning: a yeast that may go on in the bottle.
+NOT_FINISHED = (WORKING, ABOVE_EXPECTED_FG, STOPPED_HIGH)
+
+#: This far above the expected FG the beer is on its way, not stuck near the end.
+FAR_ABOVE = 0.020
+
+#: What to do about a beer that stopped too high, in the order to try it.
+STOPPED_HIGH_ADVICE = (
+    "Check the figure first: in plain water a hydrometer shows 1.000, and a "
+    "refractometer reads too high once there is alcohol, unless it is corrected. Then "
+    "warm the beer by a few degrees, within what the yeast likes, and stir the yeast up "
+    "gently without splashing. Wait two or three days and measure again."
+)
+
+
+@dataclass(frozen=True)
+class FermentationState:
+    """Where the beer is, in a sentence, and what follows from it.
+
+    ``co2_to_come``: the most CO2 its own sugar could still make, in volumes;
+    None when that is not known or nothing worth counting. ``measure_again_at``:
+    from when a next reading says something.
+    """
+
+    key: str
+    says: str
+    gravity: Optional[float] = None
+    expected_fg: Optional[float] = None
+    co2_to_come: Optional[float] = None
+    measure_again_at: Optional[datetime] = None
+
+    @property
+    def warning(self) -> Optional[str]:
+        return self.says if self.key in NOT_FINISHED else None
+
+    @property
+    def advice(self) -> Optional[str]:
+        return STOPPED_HIGH_ADVICE if self.key == STOPPED_HIGH else None
+
+
+def _every_fermenter_held_still(readings: Sequence[GravityReading]) -> bool:
+    """Whether the gravity stands still in each fermenter that still reports.
+
+    By its device or by hand; readings that name no fermenter are for all of them.
+    """
+    if not readings:
+        return False
+    newest = max(r.time for r in readings)
+    by_instrument = _by_instrument(readings)
+    batch_wide = by_instrument.pop((None, True), [])
+    if _held_still(batch_wide):
+        return True
+    fermenters: Dict[Union[int, str, None], List[GravityReading]] = {}
+    for (device, _), series in by_instrument.items():
+        fermenters.setdefault(device, []).extend(series)
+    current = [
+        series
+        for series in fermenters.values()
+        if newest - max(r.time for r in series) <= READING_TOO_OLD
+    ]
+    return bool(current) and all(_held_still(series) for series in current)
+
+
+def _co2_to_come(gravity: Optional[float], expected_fg: Optional[float]) -> Optional[float]:
+    """What could still ferment, in volumes; None within a forecast's own miss."""
+    if not is_above_expected(gravity, expected_fg):
+        return None
+    return co2_volumes_from_gravity_drop(gravity - expected_fg)
+
+
+def fermentation_state(
     readings: Sequence[GravityReading],
     expected_fg: Optional[float],
     at: datetime,
@@ -243,23 +340,49 @@ def fermentation_warning(
     stopped: bool = False,
     sweetening: Any = None,
     taken_off: Container[Union[int, str]] = (),
-) -> Optional[str]:
-    """That the beer may not have finished fermenting, or None.
+    confirmed: bool = False,
+) -> FermentationState:
+    """Where the beer is at ``at``, the moment it is packaged or looked at.
 
-    ``readings`` are the batch's until ``at``, the moment it is packaged;
-    ``measured_fg`` is the FG on the packaging record, read then. ``stopped``:
-    a cider that was stabilised with sorbate. It may be sweet, but its gravity
-    has to have held still. ``sweetening``: what a cider was sweetened with
-    (``must.BackSweetening``); its own sugar is what counts. ``taken_off``: the
-    devices that are off the batch while another is on it. Whether that one took
-    their place or hangs in a second fermenter is not known, so a fall they saw
-    still warns, and the warning says whose it is (#455).
+    ``readings`` are the batch's until then; ``measured_fg`` is the FG on the
+    packaging record, read then. ``stopped``: a cider that was stabilised with
+    sorbate. It may be sweet, but its gravity has to have held still.
+    ``sweetening``: what a cider was sweetened with (``must.BackSweetening``);
+    its own sugar is what counts. ``taken_off``: the devices that are off the
+    batch while another is on it. Whether that one took their place or hangs in
+    a second fermenter is not known, so a fall they saw still warns, and the
+    warning says whose it is (#455). ``confirmed``: ``expected_fg`` is the
+    brewer's own word for this beer, not a forecast.
     """
     readings = list(readings)
     if measured_fg is not None:
         readings.append(GravityReading(at, measured_fg))
+    gravity = gravity_without_sweetener(readings, sweetening)
+    if not readings and gravity is None:
+        return FermentationState(
+            NO_READING,
+            "No gravity is recorded yet, so it is not known how far the beer is. "
+            "Measure it when the foam has gone down and the airlock is quiet.",
+            expected_fg=expected_fg,
+        )
     by_instrument = _by_instrument(readings)
+    last = _latest(by_instrument) if by_instrument else None
+    next_reading = None if last is None else last.time + COMPARE_AFTER
 
+    def state(key: str, says: str, *, to_come: Optional[float] = None) -> FermentationState:
+        return FermentationState(
+            key,
+            says,
+            gravity=gravity if last is None or sweetening is not None else last.gravity,
+            expected_fg=expected_fg,
+            co2_to_come=to_come,
+            measure_again_at=(
+                next_reading if key in (WORKING, ABOVE_EXPECTED_FG, STOPPED_HIGH, MEASURE_AGAIN)
+                else None
+            ),
+        )
+
+    to_come = _co2_to_come(gravity, expected_fg)
     falls = {
         instrument: fall
         for instrument, series in by_instrument.items()
@@ -268,52 +391,129 @@ def fermentation_warning(
     if falls:
         start, end = max(falls.values(), key=lambda fall: fall[0] - fall[1])
         if all(device in taken_off and not by_hand for device, by_hand in falls):
-            return (
+            return state(
+                WORKING,
                 f"The gravity was still falling, from {start:.3f} to {end:.3f}, by a "
                 "hydrometer that is no longer on this batch. If another one took its "
                 "place and has shown the same gravity for two or three days, that one "
-                "counts. If not, bottles can burst and a keg builds up pressure."
+                "counts. If not, bottles can burst and a keg builds up pressure.",
+                to_come=to_come,
             )
-        return (
+        return state(
+            WORKING,
             f"The gravity is still falling: from {start:.3f} to {end:.3f} in the last "
             "few days. If you package it now, bottles can burst and a keg builds up "
-            "pressure. Wait until two readings, two or three days apart, are the same."
+            "pressure. Wait until two readings, two or three days apart, are the same.",
+            to_come=to_come,
         )
 
-    gravity = gravity_without_sweetener(readings, sweetening)
     if stopped:
         if gravity is None:
-            if not by_instrument:
-                return None  # Not measured at all has a warning of its own.
             # Known only since the sweetener raised it: it was no higher before.
-            gravity = _latest(by_instrument).gravity
+            gravity = last.gravity
         still = any(map(_held_still, _around_sweetening(readings, sweetening)))
-        if still or not is_above_expected(gravity, expected_fg):
-            return None
-        return SORBATE_NEEDS_A_STILL_GRAVITY
-    if not is_above_expected(gravity, expected_fg):
-        return None
-    if sweetening is not None:
-        return (
-            f"The gravity was {gravity:.3f} before this was sweetened, and about "
-            f"{expected_fg:.3f} was expected. If fermentation has not finished, bottles "
-            "can burst and a keg builds up pressure. Make sure that two readings, two or "
-            "three days apart, are the same."
+        if not still and is_above_expected(gravity, expected_fg):
+            return state(ABOVE_EXPECTED_FG, SORBATE_NEEDS_A_STILL_GRAVITY)
+    else:
+        still = (
+            _every_fermenter_held_still(readings)
+            if sweetening is None
+            else any(map(_held_still, _around_sweetening(readings, sweetening)))
         )
-    last = _latest(by_instrument)
+        if is_above_expected(gravity, expected_fg):
+            return _above(state, gravity, expected_fg, to_come, last, at, still, sweetening)
+
+    shown = gravity if last is None else last.gravity
+    if not still:
+        if expected_fg is None or sweetening is not None or stopped:
+            return state(
+                MEASURE_AGAIN,
+                f"The gravity is {shown:.3f}. Only two equal readings, at least two days "
+                "apart, show that the yeast has stopped.",
+            )
+        return state(
+            MEASURE_AGAIN,
+            f"The gravity is {shown:.3f}, and about {expected_fg:.3f} was expected: low "
+            "enough to be finished. Only two equal readings, at least two days apart, "
+            "show that the yeast has stopped.",
+        )
+    if sweetening is not None or stopped:
+        return state(
+            FINISHED,
+            f"The last readings are the same: {shown:.3f}. You can bottle or keg it.",
+        )
+    if expected_fg is None:
+        return state(
+            END_NOT_KNOWN,
+            f"The gravity stands still at {shown:.3f}, but no final gravity is known to "
+            "compare it with, so HoppyBrew cannot say whether it stopped too early. "
+            "Compare it with your recipe or your yeast: if it is clearly higher, do not "
+            "bottle yet.",
+        )
+    if confirmed:
+        return state(
+            FINISHED,
+            f"The last readings are the same: {shown:.3f}, and you said that "
+            f"{expected_fg:.3f} is right for this beer. You can bottle or keg it.",
+        )
+    return state(
+        FINISHED,
+        f"The last readings are the same: {shown:.3f}, and about {expected_fg:.3f} was "
+        "expected. You can bottle or keg it.",
+    )
+
+
+def _above(state, gravity, expected_fg, to_come, last, at, still, sweetening) -> FermentationState:
+    """The states of a gravity that is clearly above the FG that was expected."""
+    if sweetening is not None:
+        return state(
+            STOPPED_HIGH if still else ABOVE_EXPECTED_FG,
+            f"The gravity was {gravity:.3f} before this was sweetened, and about "
+            f"{expected_fg:.3f} was expected. The yeast can start again on what is left, "
+            "even after two equal readings: bottles can burst and a keg builds up "
+            "pressure.",
+            to_come=to_come,
+        )
+    if still:
+        return state(
+            STOPPED_HIGH,
+            f"The gravity has stopped at {last.gravity:.3f}, but about {expected_fg:.3f} was "
+            "expected. Two equal readings are not enough here: the yeast can start again "
+            f"in the bottle and make up to about {to_come:.1f} volumes of CO2 more. "
+            "Bottles can burst and a keg builds up pressure.",
+            to_come=to_come,
+        )
     age = at - last.time
     if age > READING_TOO_OLD:
-        return (
+        return state(
+            ABOVE_EXPECTED_FG,
             f"The last gravity reading is {age.days} days old. It was "
             f"{last.gravity:.3f}, and about {expected_fg:.3f} was expected. Measure "
             "again first: if fermentation has not finished, bottles can burst and a "
-            "keg builds up pressure."
+            "keg builds up pressure.",
+            to_come=to_come,
         )
-    return (
-        f"The gravity is {last.gravity:.3f}, and about {expected_fg:.3f} was expected. "
-        "If fermentation has not finished, bottles can burst and a keg builds up "
-        "pressure. Make sure that two readings, two or three days apart, are the same."
+    if gravity - expected_fg > FAR_ABOVE:
+        return state(
+            ABOVE_EXPECTED_FG,
+            f"The gravity is {last.gravity:.3f}, and about {expected_fg:.3f} is expected in "
+            "the end: the beer is not finished. If you package it now, bottles can burst "
+            "and a keg builds up pressure.",
+            to_come=to_come,
+        )
+    return state(
+        ABOVE_EXPECTED_FG,
+        f"The gravity is {last.gravity:.3f}, and about {expected_fg:.3f} was expected: the "
+        "beer is probably not finished. In the bottle the yeast could still make up to "
+        f"about {to_come:.1f} volumes of CO2 more. Bottles can burst and a keg builds up "
+        "pressure.",
+        to_come=to_come,
     )
+
+
+def fermentation_warning(*args: Any, **kwargs: Any) -> Optional[str]:
+    """That the beer may not have finished fermenting, or None (``fermentation_state``)."""
+    return fermentation_state(*args, **kwargs).warning
 
 
 # -- too much CO2 ------------------------------------------------------------
@@ -383,6 +583,12 @@ def too_much_for_bottles(co2_volumes: float) -> Optional[str]:
     """What ordinary bottles do not hold, in words; None when they do."""
     if co2_volumes <= ORDINARY_BOTTLE_MAX_VOLUMES:
         return None
+    if co2_volumes > STRONG_BOTTLE_MAX_VOLUMES:
+        return (
+            f"This comes to about {co2_volumes:.1f} volumes of CO2. Even strong beer "
+            f"bottles are made for about {STRONG_BOTTLE_MAX_VOLUMES:.1f} at most, and above "
+            "that they can burst. Check the figures and go lower."
+        )
     return (
         f"This comes to about {co2_volumes:.1f} volumes of CO2. Ordinary beer "
         f"bottles are made for about {ORDINARY_BOTTLE_MAX_VOLUMES:.1f} at most, "
@@ -390,25 +596,54 @@ def too_much_for_bottles(co2_volumes: float) -> Optional[str]:
     )
 
 
-def carbonation_warning(record: Any, start: Any = None) -> Optional[str]:
+def _sugar_volumes(record: Any) -> Optional[float]:
+    """What the sugar on the record adds; None when it does not say."""
+    if record.carbonation_method != "priming":
+        return None
+    sugar = (record.packaged_volume_l, record.priming_sugar_g, record.priming_sugar_type)
+    if None in sugar:
+        return None
+    try:
+        return co2_volumes_added_by_priming(*sugar)
+    except (ValueError, TypeError):
+        return None
+
+
+def most_co2_volumes(record: Any, start: Any, co2_to_come: float) -> Optional[float]:
+    """The CO2 there can be in the end, if the beer's own sugar ferments too.
+
+    What the record works out to, or without its figures what the beer holds
+    already (``start``) and the sugar that is known, and ``co2_to_come``.
+    """
+    known = recorded_co2_volumes(record, start)
+    if known is None:
+        if start is None:
+            return None
+        known = start.volumes + (_sugar_volumes(record) or 0.0)
+    return known + co2_to_come
+
+
+def carbonation_warning(
+    record: Any,
+    start: Any = None,
+    state: Optional[FermentationState] = None,
+) -> Optional[str]:
     """Too much CO2 for the bottles, or primed well past the target.
 
     ``record`` is a batch or a packaging request. ``start`` is what the beer
     is estimated to hold already (``carbonation_estimate.StartingCo2``), for a
     record that lacks the temperature or the pressure: the sugar is known then,
     and the sentence says so when it leans on a temperature nobody filled in.
+    ``state`` is where the fermentation stands: what can still ferment counts too.
     """
+    unfinished = _unfinished_bottles_warning(record, start, state)
+    if unfinished:
+        return unfinished
     co2_volumes = recorded_co2_volumes(record, start)
     estimated = co2_volumes is None and start is not None
     if estimated and lacks_only_the_temperature(record):
-        try:
-            co2_volumes = start.volumes + co2_volumes_added_by_priming(
-                record.packaged_volume_l,
-                record.priming_sugar_g,
-                record.priming_sugar_type,
-            )
-        except (ValueError, TypeError):
-            return None
+        sugar = _sugar_volumes(record)
+        co2_volumes = None if sugar is None else start.volumes + sugar
     if co2_volumes is None:
         return None
     too_much = goes_into_bottles(record) and co2_volumes > ORDINARY_BOTTLE_MAX_VOLUMES
@@ -443,8 +678,46 @@ def carbonation_warning(record: Any, start: Any = None) -> Optional[str]:
     return None
 
 
-def sugar_left_in_bottles_warning(gravity: float, expected_fg: float) -> str:
-    """For bottles of a cider that stopped early, with a yeast nobody stopped."""
+def _unfinished_bottles_warning(
+    record: Any, start: Any, state: Optional[FermentationState]
+) -> Optional[str]:
+    """Bottles that burst if the beer ferments on in them, with the sugar counted."""
+    if state is None or state.co2_to_come is None or not goes_into_bottles(record):
+        return None
+    most = most_co2_volumes(record, start, state.co2_to_come)
+    if most is None or most <= ORDINARY_BOTTLE_MAX_VOLUMES:
+        return None
+    if _sugar_volumes(record):
+        return (
+            f"With the sugar the beer comes to about {most - state.co2_to_come:.1f} volumes "
+            f"of CO2. If it ferments on to {state.expected_fg:.3f} in the bottles, that can "
+            f"become about {most:.1f}. Ordinary beer bottles are made for about "
+            f"{ORDINARY_BOTTLE_MAX_VOLUMES:.1f} at most, strong ones for about "
+            f"{STRONG_BOTTLE_MAX_VOLUMES:.1f}, and above that they can burst."
+        )
+    return (
+        f"If the beer ferments on to {state.expected_fg:.3f} in the bottles, it can reach "
+        f"about {most:.1f} volumes of CO2, without any sugar added. Ordinary beer bottles "
+        f"are made for about {ORDINARY_BOTTLE_MAX_VOLUMES:.1f} at most, strong ones for "
+        f"about {STRONG_BOTTLE_MAX_VOLUMES:.1f}, and above that they can burst."
+    )
+
+
+def sugar_left_in_bottles_warning(
+    gravity: float, expected_fg: float, most: Optional[float] = None
+) -> str:
+    """For bottles of a drink that stopped early, with a yeast nobody stopped.
+
+    ``most``: the volumes of CO2 it can come to, with the sugar that was added.
+    """
+    if most is not None and most > ORDINARY_BOTTLE_MAX_VOLUMES:
+        return (
+            f"The gravity was {gravity:.3f} when this was bottled, and about "
+            f"{expected_fg:.3f} was expected. If the yeast starts again, the bottles can "
+            f"reach about {most:.1f} volumes of CO2. Ordinary beer bottles are made for about "
+            f"{ORDINARY_BOTTLE_MAX_VOLUMES:.1f} at most, and above that they can burst. Keep "
+            "them cold, in a closed box: the cold holds the yeast back."
+        )
     return (
         f"The gravity was {gravity:.3f} when this was bottled, and about "
         f"{expected_fg:.3f} was expected. The yeast can start again on the sugar that is "

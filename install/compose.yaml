@@ -20,7 +20,7 @@ name: hoppybrew
 
 services:
   app:
-    image: ghcr.io/boroylab/hoppybrew:${HOPPYBREW_TAG:-2.19.2}
+    image: ghcr.io/boroylab/hoppybrew:${HOPPYBREW_TAG:-2.19.3}
     depends_on:
       db:
         condition: service_healthy

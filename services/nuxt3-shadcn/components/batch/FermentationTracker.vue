@@ -97,15 +97,12 @@
     <slot name="below-header" />
 
     <!-- The sugar on the record is more than ordinary bottles are made for. -->
-    <p
+    <BottleWarning
       v-if="kegPhase && page.estimate.value?.warning"
-      class="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 p-3 text-sm text-foreground"
-      role="alert"
-      data-testid="bottle-pressure-warning"
-    >
-      <Icon name="mdi:alert" class="mt-0.5 h-4 w-4 shrink-0" />
-      <span>{{ fromServer(page.estimate.value.warning) }}</span>
-    </p>
+      :batch-id="batchId"
+      :warning="page.estimate.value.warning"
+      @changed="refreshData"
+    />
 
     <!-- The beer is in kegs, but a hydrometer is still assigned: whatever it
          sends from the bench or the next fermenter lands on this batch.
@@ -433,6 +430,7 @@ import FermentationLeftOut from '@/components/batch/fermentation/FermentationLef
 import FermentationReadingsView from '@/components/batch/fermentation/FermentationReadingsView.vue'
 import FermentationStatsView from '@/components/batch/fermentation/FermentationStatsView.vue'
 import FermentationReadingDialog from '@/components/batch/fermentation/FermentationReadingDialog.vue'
+import BottleWarning from '@/components/batch/conditioning/BottleWarning.vue'
 import ConditioningStatusStrip from '@/components/batch/conditioning/ConditioningStatusStrip.vue'
 import ConditioningSetupView from '@/components/batch/conditioning/ConditioningSetupView.vue'
 import {
@@ -460,7 +458,6 @@ import { useFermentationReadingForm } from '@/composables/useFermentationReading
 import { conditioningMetricToggles, firstReadingDay, METRIC_TOGGLES } from '@/composables/fermentationTracker'
 import { useBeverageNoun } from '@/composables/useBeverageNoun'
 import { tx } from '@/lib/translate'
-import { fromServer } from '@/lib/translateServer'
 
 // What the batch on screen makes, for the sentences below: "beer", "cider".
 const { noun } = useBeverageNoun()

@@ -11,6 +11,18 @@ pull requests in this repository.
 
 ## [Unreleased]
 
+## [2.19.3] - 2026-12-29
+
+A safety fix. If you bottle your beer, please update.
+
+### Fixed
+
+- **A beer that is stuck no longer passes for a finished one.** The warning before bottling asked for two
+  equal readings, and a beer that stops too high gives exactly those. It now says that equal readings are
+  not enough there, what to check and what to do, and how much CO2 the rest could still make in the
+  bottle. That is counted with the sugar, and the warning stays on the batch while the bottles stand.
+  If a high final gravity is right for your beer, you say so once and it is kept.
+
 ## [2.19.2] - 2026-12-29
 
 Nothing changes in how HoppyBrew works. This version tidies what comes with it.

@@ -79,6 +79,9 @@ READABLE_BY_A_VIEWER = {
     "fermentation_profiles",
     "fermentation_readings",
     "fermentation_plan",
+    # Where the beer stands: read with the batch. "This final gravity is
+    # right" is a PUT, a writer's.
+    "final_gravity",
     "carbonation_estimate",
     "batch_annotations",
     # The process steps a batch has recorded (0100): read with the batch.

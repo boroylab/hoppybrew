@@ -878,6 +878,36 @@ def co2_volumes_added_by_priming(
     return grams / (PRIMING_SUGAR_FACTORS[sugar_type] * volume_liters)
 
 
+# Fermentation makes one CO2 for every ethanol: 44.01 g for 46.07 g.
+_CO2_GRAMS_PER_GRAM_ETHANOL = 44.01 / 46.07
+_ETHANOL_GRAMS_PER_ML = 0.789
+
+
+def co2_volumes_from_gravity_drop(points: Number) -> float:
+    """
+    The CO2 a beer makes when its own sugar takes the gravity down by ``points``.
+
+    By the alcohol it makes, with the ABV formula used everywhere
+    (``ABV_FACTOR``), and a CO2 for every ethanol. It all stays in a closed
+    bottle:
+
+        V = points * 131.25 * 10 ml/L * 0.789 g/ml * 44.01/46.07 / 1.96
+
+    From 1.020 to 1.010 that is 1.31 % alcohol, 9.9 g of CO2 a litre: 5.0
+    volumes, twice a beer's whole carbonation. The brewers' rule of thumb of two
+    points of gravity for one volume says the same.
+
+    Args:
+        points: How far the gravity falls, as a gravity (0.010).
+
+    Returns:
+        Volumes of CO2 added.
+    """
+    fall = _coerce_positive(points, "points", allow_zero=True)
+    ethanol = fall * ABV_FACTOR * 10 * _ETHANOL_GRAMS_PER_ML
+    return ethanol * _CO2_GRAMS_PER_GRAM_ETHANOL / _CO2_GRAMS_PER_LITRE_PER_VOLUME
+
+
 # Pitch rates in million cells per millilitre per degree Plato. 0.75 for ales
 # and 1.5 for lagers are the standard rates in Chris White and Jamil
 # Zainasheff, "Yeast: The Practical Guide to Beer Fermentation" (Brewers
