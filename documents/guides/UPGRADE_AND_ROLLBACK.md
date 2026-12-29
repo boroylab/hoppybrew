@@ -14,7 +14,7 @@ number at the end of this line in `compose.yaml` instead, and keep the rest of t
 file, because your own settings are in it:
 
 ```yaml
-    image: ghcr.io/boroylab/hoppybrew:${HOPPYBREW_TAG:-2.19.2}
+    image: ghcr.io/boroylab/hoppybrew:${HOPPYBREW_TAG:-2.19.3}
 ```
 
 In every command leave out `-f docker-compose.example.yml`. The database and its
@@ -50,7 +50,7 @@ database and the uploads are not touched.
 
    ```bash
    curl -s localhost:3010/health
-   # {"status": "ok", "detail": "...", "version": "2.19.2", "revision": "655502a4c1d2"}
+   # {"status": "ok", "detail": "...", "version": "2.19.3", "revision": "655502a4c1d2"}
    ```
 
    `version` is the release, `revision` the first 12 characters of the commit
@@ -81,7 +81,7 @@ database and the uploads are not touched.
 1. Set the new version in `.env` (or in `compose.yaml`, as above):
 
    ```bash
-   HOPPYBREW_TAG=2.19.2
+   HOPPYBREW_TAG=2.19.3
    ```
 
 2. Pull and restart:

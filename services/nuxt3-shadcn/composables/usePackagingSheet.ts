@@ -155,7 +155,7 @@ export function usePackagingSheet(
   const { co2Volumes, co2Error, co2Loading, resetCo2, stopCo2, requestCo2OnOpen } =
     usePackagingCo2(form, raw)
 
-  const { fermentationWarning, carbonationWarning, fermentationPressure, startCheck, stopCheck } =
+  const { fermentation, askAgain, fermentationWarning, carbonationWarning, fermentationPressure, startCheck, stopCheck } =
     usePackagingCheck(
       () => props.batch?.id,
       () => packagingPayload(form, raw, kegs),
@@ -331,6 +331,8 @@ export function usePackagingSheet(
     co2Volumes,
     co2Error,
     co2Loading,
+    fermentation,
+    askAgain,
     fermentationWarning,
     carbonationWarning,
     fermentationPressure,

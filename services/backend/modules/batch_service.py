@@ -32,10 +32,11 @@ from Database.flavours import readable_flavours, unknown_flavours
 from Database.Models.fermentation_readings import SOURCE_MANUAL, utcnow
 from Database.timestamps import utc_now
 from modules import (
-    addition_units, as_brewed, batch_annotations, batch_steps, beverage_types, must, packaging_checks,
-    recipe_photos, tasting_service,
+    addition_units, as_brewed, batch_annotations, batch_steps, final_gravity,
+    must, packaging_checks, recipe_photos, tasting_service,
 )
 from modules.batch_abv import following_gravities, following_rows, is_worked_out, worked_out_abv
+from modules.brewing_calculations import co2_volumes_from_gravity_drop
 from modules.co2_at_packaging import estimated_start
 from modules.field_merge import merge_document, merge_fields
 from modules.make_it_mine.bought import products_for
@@ -2382,8 +2383,9 @@ def no_gravity_warning(db: Session, db_batch, request) -> Optional[str]:
 def _gravities_until(db: Session, db_batch, at: datetime) -> list:
     """The gravities that say where the beer stood at ``at``.
 
-    No further back than the check looks; a cider that was stopped or
-    sweetened needs the ones from before that too.
+    No further back than the check looks, and the one before that: it may be
+    all there is to compare with. A cider that was stopped or sweetened needs
+    the ones from before that too.
     """
     finishing = db_batch.finishing or {}
     all_of_them = finishing.get("stabilised") or finishing.get("back_sweetened")
@@ -2394,6 +2396,7 @@ def _gravities_until(db: Session, db_batch, at: datetime) -> list:
             and not all_of_them
             and row.timestamp < rows[0].timestamp - packaging_checks.READINGS_NEEDED
         ):
+            rows.append(row)
             break
         rows.append(row)
     return [
@@ -2416,48 +2419,126 @@ def _sweetened_until(db_batch, at: datetime):
     return sweetening
 
 
-def fermentation_warning(db: Session, db_batch, request) -> Optional[str]:
-    """That the gravity does not look finished, for a packaging request or check.
+def fermentation_state(
+    db: Session, db_batch, request
+) -> Optional[packaging_checks.FermentationState]:
+    """Where the beer stands, for the fermentation page, a packaging request or check.
 
-    A cider with something in it that can ferment again has a warning of its
-    own (``finishing.warning``).
+    The one source of that sentence and of every warning about it. None for a
+    cider with something in it that can ferment again: that has a warning of
+    its own (``finishing.warning``).
     """
     if (db_batch.finishing or {}).get("warning"):
         return None
     at = _packaged_until(db_batch, request.packaging_date)
     stopped = _stopped_with_sorbate(db_batch)
-    expected = as_brewed.expected_fg(db_batch, request.measured_og)
+    expected, confirmed = _expected_end(db, db_batch, request.measured_og)
     readings = _gravities_until(db, db_batch, at)
     on_it = {device.id for device in _devices_on_batch(db, db_batch.id)}
-    return packaging_checks.fermentation_warning(
+    measured_fg = request.measured_fg
+    if readings and getattr(request, "fg_is_last_reading", False):
+        # The box holds a reading that is in the list already, not a second one.
+        measured_fg = None
+    return packaging_checks.fermentation_state(
         readings,
         must.DRY_FG if stopped and expected is None else expected,
         at,
-        request.measured_fg,
+        measured_fg,
         stopped=stopped,
         sweetening=_sweetened_until(db_batch, at),
         taken_off={r.device for r in readings} - on_it if on_it else (),
+        confirmed=confirmed,
     )
 
 
-def sugar_left_warning(db: Session, db_batch) -> Optional[str]:
-    """That a bottled cider holds sugar of its own and a yeast that can take it.
+def _expected_end(
+    db: Session, db_batch, measured_og: Optional[float] = None
+) -> Tuple[Optional[float], bool]:
+    """The FG to measure this beer against, and whether it is the brewer's own word."""
+    expected = as_brewed.expected_fg(db_batch, measured_og)
+    said = final_gravity.said(db, db_batch)
+    if said is None or (expected is not None and said <= expected):
+        return expected, False
+    return said, True
 
-    Its sugars all ferment, so one that stood clearly above the expected FG and
-    was not stopped with sorbate is not to be kept warm. None for a drink of
-    wort, whose FG is a forecast.
+
+def fermentation_warning(db: Session, db_batch, request) -> Optional[str]:
+    """That the gravity does not look finished, for a packaging request or check."""
+    state = fermentation_state(db, db_batch, request)
+    return None if state is None else state.warning
+
+
+#: What the packaging checks read of a request, for a batch nobody packages yet.
+_NOTHING_TYPED = SimpleNamespace(packaging_date=None, measured_og=None, measured_fg=None)
+
+
+def fermentation_state_now(db: Session, db_batch) -> dict:
+    """:func:`fermentation_state_out` of the batch as it is.
+
+    Of a batch that is packaged: as it was then, with the FG on its record.
     """
-    if beverage_types.is_wort_based(db_batch.beverage_type) or must.yeast_is_stopped(db_batch):
+    return fermentation_state_out(
+        db, db_batch, _NOTHING_TYPED if db_batch.packaging_date is None else db_batch
+    )
+
+
+def fermentation_state_out(db: Session, db_batch, request) -> dict:
+    """:func:`fermentation_state` as ``schemas.FermentationState`` takes it."""
+    state = fermentation_state(db, db_batch, request)
+    right = final_gravity.said(db, db_batch)
+    if state is None:
+        return {"right_fg": right}
+    return {
+        "key": state.key,
+        "says": state.says,
+        "warning": state.warning is not None,
+        "advice": state.advice,
+        "gravity": state.gravity,
+        "expected_fg": state.expected_fg,
+        "right_fg": right,
+        "can_be_right": (
+            final_gravity.can_be_said(db_batch)
+            and (
+                state.key in (packaging_checks.STOPPED_HIGH, packaging_checks.END_NOT_KNOWN)
+                # In the bottles: there is no second reading to wait for.
+                or (
+                    state.key == packaging_checks.ABOVE_EXPECTED_FG
+                    and db_batch.packaging_date is not None
+                )
+            )
+        ),
+        "co2_to_come": None if state.co2_to_come is None else round(state.co2_to_come, 2),
+        "measure_again_at": state.measure_again_at,
+    }
+
+
+def sugar_left_warning(db: Session, db_batch) -> Optional[str]:
+    """That a bottled drink holds sugar of its own and a yeast that can take it.
+
+    One that stood clearly above the expected FG, and was not stopped with
+    sorbate (a cider) or called right by its brewer (a beer), is not to be kept
+    warm.
+    """
+    if must.yeast_is_stopped(db_batch):
         return None
     at = _packaged_until(db_batch, db_batch.packaging_date)
     readings = _gravities_until(db, db_batch, at)
     if db_batch.measured_fg is not None:
         readings.append(packaging_checks.GravityReading(at, db_batch.measured_fg))
     gravity = packaging_checks.gravity_without_sweetener(readings, _sweetened_until(db_batch, at))
-    expected = as_brewed.expected_fg(db_batch)
+    expected, _ = _expected_end(db, db_batch)
     if not packaging_checks.is_above_expected(gravity, expected):
         return None
-    return packaging_checks.sugar_left_in_bottles_warning(gravity, expected)
+    start = estimated_start(
+        db, db_batch, "bottles", at, db_batch.priming_temp_c, db_batch.priming_pressure_psi
+    )
+    return packaging_checks.sugar_left_in_bottles_warning(
+        gravity,
+        expected,
+        packaging_checks.most_co2_volumes(
+            db_batch, start, co2_volumes_from_gravity_drop(gravity - expected)
+        ),
+    )
 
 
 def carbonation_warning(db: Session, db_batch, request) -> Optional[str]:
@@ -2469,13 +2550,14 @@ def carbonation_warning(db: Session, db_batch, request) -> Optional[str]:
     """
     if request.carbonation_method == "priming" and must.priming_warning(db_batch):
         return None
+    state = fermentation_state(db, db_batch, request)
     start = None
-    if packaging_checks.lacks_how_it_fermented(request):
+    if packaging_checks.lacks_how_it_fermented(request) or (state and state.co2_to_come):
         at = _packaged_until(db_batch, request.packaging_date)
         start = estimated_start(
             db, db_batch, "bottles", at, request.priming_temp_c, request.priming_pressure_psi
         )
-    return packaging_checks.carbonation_warning(request, start)
+    return packaging_checks.carbonation_warning(request, start, state)
 
 
 def fermentation_pressure_psi(db: Session, db_batch, request) -> Optional[float]:

@@ -10,6 +10,7 @@ from auth import (
 )
 from .endpoints import (
     brewfather_import,
+    final_gravity,
     recipes,
     batches,
     brew_again,
@@ -174,6 +175,10 @@ router.include_router(
 # they explain. Reading them writes nothing (#672).
 router.include_router(
     batch_annotations.router, tags=["fermentation"], dependencies=_READ_WRITE
+)
+# Where the fermentation stands, and the brewer's word on the final gravity.
+router.include_router(
+    final_gravity.router, tags=["fermentation"], dependencies=_READ_WRITE
 )
 # The process steps a batch records as done (0100): read by anyone who reads
 # the batch, written by a writer. Its GET writes nothing.

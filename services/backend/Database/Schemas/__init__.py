@@ -37,6 +37,7 @@ from .batch_packaging import (
     BatchPackageResponse,
     PackageDefaultsResponse,
 )
+from .fermentation_state import FermentationState, RightFinalGravity
 from .batch_logs import BatchLogBase
 from .batch_workflow_history import (
     BatchWorkflowHistory,
@@ -248,6 +249,8 @@ from .stock_ledger import (
 )
 
 __all__ = [
+    "FermentationState",
+    "RightFinalGravity",
     "SugarBase",
     "OtherBase",
     "LiquidExtractBase",

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from Database.enums import MAX_TEMP_C, MIN_TEMP_C
 
 from .batches import Batch, loaded_batch_values
+from Database.Schemas.fermentation_state import FermentationState
 from Database.Schemas.strict_input import WriteModel
 
 # The window ``modules.brewing_calculations._coerce_temperature_c`` enforces,
@@ -205,6 +206,14 @@ class BatchPackageRequest(WriteModel):
         None, description="Note recorded against the status change"
     )
 
+    fg_is_last_reading: bool = Field(
+        False,
+        description=(
+            "The FG was filled in from the batch's last reading and is not a new "
+            "one, so it does not count as a second equal reading"
+        ),
+    )
+
     # The record as the sheet found it (#235). Figures recorded elsewhere since
     # then are kept, and a 409 says when both changed the same one. Without it
     # (an older page) the record becomes exactly what is sent.
@@ -236,10 +245,15 @@ class BatchPackagingCheckRequest(BatchPackageRequest):
 class BatchPackagingCheckResponse(BaseModel):
     """What the save would warn about, said before it. Null: nothing to say."""
 
+    fermentation: FermentationState = Field(
+        default_factory=FermentationState,
+        description="Where the beer stands: what the fermentation page says too",
+    )
     fermentation_warning: Optional[str] = Field(
         None,
         description=(
-            "The gravity is still falling, or clearly above the FG expected. "
+            "The gravity is still falling, or clearly above the FG expected, also "
+            "when it stands still there. "
             "Null does not mean that it has finished: without readings or an "
             "expected FG there is nothing to judge by."
         ),

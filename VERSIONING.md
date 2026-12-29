@@ -63,6 +63,7 @@ After bumping, update `CHANGELOG.md`, commit, tag `vX.Y.Z`, and push the tag.
 | 2.19.0  | 2026-12-27 | Minor | More than 120 faults corrected, products known by every shop's name for them, a batch keeps the fermentation plan it was started with |
 | 2.19.1  | 2026-12-27 | Patch | Make it mine works again; the first published release with everything in 2.19.0 |
 | 2.19.2  | 2026-12-29 | Patch | The licence travels with the image; one clear line on how to help; tidier documents and tests |
+| 2.19.3  | 2026-12-29 | Patch | Safety: a beer that is stuck no longer passes the warning before bottling |
 
 > `2.0.0` collects everything merged since `v1.1.1` (guided Brew Day, water/pH
 > chemistry, several users, the single app image, rebuilt migrations, and more);
